@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 clanky-core.workspace = true
 clanky-agent.workspace = true
+clanky-code.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }

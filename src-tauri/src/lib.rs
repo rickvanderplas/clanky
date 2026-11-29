@@ -9,6 +9,7 @@ mod tray;
 use clanky_core::avatar::AvatarModule;
 use clanky_core::chat::ChatModule;
 use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesService};
+use clanky_core::presence::PresenceModule;
 use clanky_core::status::StatusModule;
 use clanky_core::{FileStore, Kernel};
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(StatusModule)?;
     kernel.register(AvatarModule::new(manifest, "sprites/clanky/"))?;
     kernel.register(ChatModule::default())?;
+    kernel.register(PresenceModule::default())?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -123,6 +125,8 @@ pub fn run() {
             bridge::prefs_set,
             bridge::settings_open,
             bridge::settings_glass,
+            bridge::presence_activity,
+            bridge::presence_greet,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

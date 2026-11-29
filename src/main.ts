@@ -125,6 +125,11 @@ async function boot() {
     if (bubble.isOpen) void close();
     else void open(nudging !== 0);
   });
+  // Any interaction with the overlay wakes Clanky and keeps him awake.
+  for (const ev of ["pointerdown", "keydown"]) {
+    document.addEventListener(ev, () => void api.activity().catch(() => {}), { capture: true });
+  }
+
   avatar.element.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     void api.openSettings();
@@ -148,6 +153,7 @@ async function boot() {
 
   applyPrefs(await api.prefs());
   void avatar.show(await api.avatarView());
+  void api.greet();
   const chat = await api.chatView();
   bubble.update(chat);
   if (chat.wants_to_talk) void nudge();

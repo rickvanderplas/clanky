@@ -23,6 +23,8 @@ const STATE_LABEL: Partial<Record<Status, string>> = {
   needs_you: "Has something to say",
   error: "Hit a snag",
   done: "Done",
+  greeting: "Saying hello",
+  sleeping: "Asleep",
 };
 
 const MODULE_STATE: Record<ModuleStatus["state"], string> = {
@@ -120,6 +122,11 @@ async function boot() {
         { class: "rows" },
         row(loginLabel, "Clanky is there as soon as you sign in.", toggle(loginLabel, prefs.start_at_login, (on) => save({ start_at_login: on }))),
         row("Stay on top", "Clanky floats above other windows.", toggle("Stay on top", prefs.stay_on_top, (on) => save({ stay_on_top: on }))),
+        row(
+          "Nap when nothing happens",
+          "Clanky dozes off when he has been idle for a while. Any click wakes him.",
+          segmented("Nap when nothing happens", [[5, "5 min"], [15, "15 min"], [0, "Never"]], prefs.sleep_after_mins, (sleep_after_mins) => save({ sleep_after_mins })),
+        ),
         row(
           "Where Clanky sits",
           prefs.anchor ? "Drag him anywhere to pick your own spot." : "Drag him anywhere to pick your own spot. That spot then shows up here.",

@@ -15,9 +15,13 @@ Higher in the table wins when multiple sessions are doing different things.
 | 7 | `reading` | "Reading" | flips pages, looks around | none |
 | 8 | `thinking` | "Thinking" | thought bubble, gears | none |
 | 9 | `compacting` | "Tidying up" | sweeps | none |
-| 10 | `idle` | none | breathes, blinks occasionally | none |
+| 10 | `greeting` | "Hello" | waves | none |
+| 11 | `idle` | none | breathes, blinks occasionally | none |
+| 12 | `sleeping` | "Sleeping" | dozes off | none |
 
-`done` and `error` are transient: after a few seconds they revert to the underlying status. `needs_you` stays until the session continues.
+`greeting` plays when Clanky starts and when he wakes up. He falls asleep after a while without activity (see the `presence` module); any interaction wakes him.
+
+`done`, `error` and `greeting` are transient: after a few seconds they revert to the underlying status. `needs_you` stays until the session continues.
 
 ## From hook to status
 

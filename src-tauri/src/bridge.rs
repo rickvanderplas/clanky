@@ -2,7 +2,9 @@
 //! Each module that the UI needs gets its commands here, grouped per module.
 
 use crate::AppState;
-use clanky_agent::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
+use clanky_agent::{
+    ConnectionsService, ConnectionsUpdate, ConnectionsView, UsageService, UsageSummary,
+};
 use clanky_core::avatar::{AvatarService, AvatarView};
 use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
 use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
@@ -226,4 +228,10 @@ pub async fn connections_claude_login(state: State<'_, AppState>) -> Result<(), 
 #[tauri::command]
 pub async fn connections_refresh(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
     Ok(service::<ConnectionsService>(&state)?.refresh())
+}
+
+/// Tokens, cost and plan limits for the settings window.
+#[tauri::command]
+pub async fn usage_summary(state: State<'_, AppState>) -> Result<UsageSummary, String> {
+    Ok(service::<UsageService>(&state)?.summary(None, clanky_agent::usage::now()))
 }

@@ -8,6 +8,7 @@
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 use crate::message::Message;
 use crate::module::background_command;
+use crate::usage::{LimitWindow, PlanLimits, Usage};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
@@ -36,11 +37,16 @@ impl Default for ClaudeCliConfig {
 
 pub struct ClaudeCliProvider {
     config: ClaudeCliConfig,
+    /// The plan limits from the last run.
+    limits: std::sync::Mutex<Option<PlanLimits>>,
 }
 
 impl ClaudeCliProvider {
     pub fn new(config: ClaudeCliConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            limits: Default::default(),
+        }
     }
 
     pub fn args(&self, system: &str) -> Vec<String> {
@@ -111,6 +117,15 @@ pub fn read_stream(
     reader: impl BufRead,
     on_text: &mut dyn FnMut(&str),
 ) -> Result<ModelResponse, ProviderError> {
+    read_stream_with(reader, on_text, &mut |_| {})
+}
+
+/// Like [`read_stream`], and passes on the plan limits Claude Code reports.
+pub fn read_stream_with(
+    reader: impl BufRead,
+    on_text: &mut dyn FnMut(&str),
+    on_limits: &mut dyn FnMut(PlanLimits),
+) -> Result<ModelResponse, ProviderError> {
     let mut streamed = String::new();
     for line in reader.lines() {
         let line = line.map_err(|e| ProviderError(format!("claude output interrupted: {e}")))?;
@@ -130,6 +145,11 @@ pub fn read_stream(
                     on_text(t);
                 }
             }
+            Some("rate_limit_event") => {
+                if let Some(limits) = limits(&v["rate_limit_info"]) {
+                    on_limits(limits);
+                }
+            }
             Some("result") => {
                 let text = v["result"].as_str().unwrap_or_default().to_string();
                 if v["is_error"].as_bool().unwrap_or(false) {
@@ -137,6 +157,7 @@ pub fn read_stream(
                 }
                 return Ok(ModelResponse {
                     text: if text.is_empty() { streamed } else { text },
+                    usage: Some(usage(&v)),
                     ..ModelResponse::default()
                 });
             }
@@ -146,6 +167,41 @@ pub fn read_stream(
     Err(ProviderError("Claude Code ended without a result".into()))
 }
 
+/// Tokens and API-equivalent cost from the `result` line.
+fn usage(result: &Value) -> Usage {
+    let u = &result["usage"];
+    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+    Usage {
+        model: result["modelUsage"]
+            .as_object()
+            .and_then(|m| m.keys().next().cloned()),
+        input_tokens: n("input_tokens"),
+        output_tokens: n("output_tokens"),
+        cache_read_tokens: n("cache_read_input_tokens"),
+        cache_write_tokens: n("cache_creation_input_tokens"),
+        cost_usd: result["total_cost_usd"].as_f64(),
+    }
+}
+
+/// The 5-hour and weekly windows from a `rate_limit_event`.
+fn limits(info: &Value) -> Option<PlanLimits> {
+    let window = |kind: &str, w: &Value| LimitWindow {
+        kind: kind.to_string(),
+        utilization: w["utilization"].as_f64(),
+        resets_at: w["resetsAt"].as_u64(),
+        status: w["status"].as_str().unwrap_or("allowed").to_string(),
+    };
+    let windows: Vec<LimitWindow> = match info["unifiedWindows"].as_object() {
+        Some(all) => all.iter().map(|(k, w)| window(k, w)).collect(),
+        None => vec![window(info["rateLimitType"].as_str()?, info)],
+    };
+    Some(PlanLimits {
+        provider: ID.into(),
+        windows,
+        updated: crate::usage::now(),
+    })
+}
+
 impl ModelProvider for ClaudeCliProvider {
     fn id(&self) -> &str {
         ID
@@ -153,6 +209,10 @@ impl ModelProvider for ClaudeCliProvider {
 
     fn supports_tools(&self) -> bool {
         false
+    }
+
+    fn plan_limits(&self) -> Option<PlanLimits> {
+        self.limits.lock().unwrap().clone()
     }
 
     fn complete(
@@ -177,7 +237,9 @@ impl ModelProvider for ClaudeCliProvider {
         let mut stdin = child.stdin.take().expect("piped stdin");
         let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
         let stdout = child.stdout.take().expect("piped stdout");
-        let result = read_stream(BufReader::new(stdout), on_text);
+        let result = read_stream_with(BufReader::new(stdout), on_text, &mut |l| {
+            *self.limits.lock().unwrap() = Some(l);
+        });
         let _ = writer.join();
         let mut stderr = String::new();
         if let Some(mut e) = child.stderr.take() {
@@ -237,6 +299,34 @@ mod tests {
             (streamed.as_str(), resp.text.as_str()),
             ("Hi Rick", "Hi Rick")
         );
+
+        let with_usage = concat!(
+            "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed\",\"rateLimitType\":\"five_hour\",\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.21,\"resetsAt\":1796004000,\"status\":\"allowed\"},\"seven_day\":{\"utilization\":0.89,\"resetsAt\":1796007600,\"status\":\"allowed_warning\"}}}}\n",
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"Hi\",\"total_cost_usd\":0.17,\"usage\":{\"input_tokens\":2,\"output_tokens\":52,\"cache_read_input_tokens\":27268,\"cache_creation_input_tokens\":10129},\"modelUsage\":{\"claude-opus-5-5\":{}}}\n",
+        );
+        let mut limits = None;
+        let resp = read_stream_with(with_usage.as_bytes(), &mut |_| {}, &mut |l| {
+            limits = Some(l)
+        })
+        .unwrap();
+        let u = resp.usage.unwrap();
+        assert_eq!(
+            (u.input_tokens, u.output_tokens, u.cache_read_tokens),
+            (2, 52, 27268)
+        );
+        assert_eq!(u.cost_usd, Some(0.17));
+        assert_eq!(u.model.as_deref(), Some("claude-opus-5-5"));
+        let limits = limits.unwrap();
+        let week = limits
+            .windows
+            .iter()
+            .find(|w| w.kind == "seven_day")
+            .unwrap();
+        assert_eq!(
+            (week.utilization, week.resets_at),
+            (Some(0.89), Some(1796007600))
+        );
+        assert_eq!(week.status, "allowed_warning");
 
         let err = "{\"type\":\"result\",\"is_error\":true,\"result\":\"Not logged in\"}\n";
         assert!(read_stream(err.as_bytes(), &mut |_| {}).is_err());

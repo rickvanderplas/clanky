@@ -82,6 +82,39 @@ export interface Preferences {
 export type ProviderChoice = "auto" | "claude-cli" | "anthropic" | "openai-compatible";
 
 /** Mirrors `clanky_agent::ConnectionsView`. The API key itself never reaches the UI. */
+export interface UsageTotals {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  /** For Claude Code: what the calls would cost on the API. */
+  cost_usd: number;
+  duration_ms: number;
+}
+
+export interface UsagePeriod {
+  total: UsageTotals;
+  by_provider: Record<string, UsageTotals>;
+}
+
+export interface LimitWindow {
+  /** "five_hour", "seven_day", ... */
+  kind: string;
+  /** 0 to 1. */
+  utilization: number | null;
+  /** Unix seconds. */
+  resets_at: number | null;
+  status: "allowed" | "allowed_warning" | "rejected" | string;
+}
+
+export interface UsageSummary {
+  today: UsagePeriod;
+  week: UsagePeriod;
+  month: UsagePeriod;
+  limits: { provider: string; windows: LimitWindow[]; updated: number } | null;
+}
+
 export interface ConnectionsView {
   provider: ProviderChoice;
   /** Provider in use, if any. */
@@ -146,4 +179,5 @@ export const api = {
   /** Opens a terminal with the official `claude auth login`. */
   claudeLogin: () => invoke<void>("connections_claude_login"),
   refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
+  usage: () => invoke<UsageSummary>("usage_summary"),
 };

@@ -32,6 +32,7 @@ use crate::provider::{
 use crate::sqlite::SqliteStore;
 use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner};
 use crate::tool::ToolRegistry;
+use crate::usage::{InMemoryUsage, UsageService, UsageStore};
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
@@ -364,6 +365,14 @@ pub fn main_provider(
     }
 }
 
+/// Memories, projects, artifacts and usage, in one database or in memory.
+type Stores = (
+    Arc<dyn MemoryStore>,
+    Arc<dyn ProjectStore>,
+    Arc<dyn ArtifactStore>,
+    Arc<dyn UsageStore>,
+);
+
 pub struct AgentModule {
     tools: Arc<ToolRegistry>,
     secrets: Arc<dyn SecretStore>,
@@ -392,18 +401,12 @@ impl AgentModule {
     }
 
     /// The SQLite store, or in-memory stores when there is no database or it fails to open.
-    fn stores(
-        &self,
-    ) -> (
-        Arc<dyn MemoryStore>,
-        Arc<dyn ProjectStore>,
-        Arc<dyn ArtifactStore>,
-    ) {
+    fn stores(&self) -> Stores {
         if let Some(path) = &self.database {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db.clone(), db);
+                    return (db.clone(), db.clone(), db.clone(), db);
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -415,6 +418,7 @@ impl AgentModule {
             Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryProjects::new()),
             Arc::new(InMemoryArtifacts::new()),
+            Arc::new(InMemoryUsage::default()),
         )
     }
 }
@@ -449,7 +453,8 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let (memory, project_store, artifact_store) = self.stores();
+        let (memory, project_store, artifact_store, usage_store) = self.stores();
+        let usage = Arc::new(UsageService::new(usage_store));
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
@@ -482,12 +487,13 @@ impl Module for AgentModule {
             threads.on_update(move |u| chat.say(Reply::text(u.text.clone())));
         }
         let settings = ctx.settings.clone();
-        let (tools, dir, mem, projs, thr) = (
+        let (tools, dir, mem, projs, thr, use_) = (
             self.tools.clone(),
             directory.clone(),
             memory.clone(),
             projects.clone(),
             threads.clone(),
+            usage.clone(),
         );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
             Ok(provider) => {
@@ -495,6 +501,7 @@ impl Module for AgentModule {
                     let mut agent =
                         Agent::new(provider.clone(), tools.clone(), dir.clone(), mem.clone())
                             .with_projects(projs.clone())
+                            .with_usage(use_.clone())
                             .with_config(AgentConfig {
                                 persona: non_empty(settings.get("persona", String::new()))
                                     .unwrap_or_else(|| PERSONA.to_string()),
@@ -525,6 +532,7 @@ impl Module for AgentModule {
         ctx.provide(projects)?;
         ctx.provide(artifacts)?;
         ctx.provide(threads)?;
+        ctx.provide(usage)?;
         ctx.provide(Arc::new(memory))
     }
 

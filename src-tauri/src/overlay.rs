@@ -15,8 +15,8 @@ use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWind
 
 pub const LABEL: &str = "main";
 
-/// Smallest window: Clanky at 75 %.
-const MIN_SIZE: (f64, f64) = (120.0, 100.0);
+/// Smallest window height: Clanky at 75 %.
+const MIN_HEIGHT: f64 = 100.0;
 /// Height the window needs with the bubble open at its tallest (at 100 %).
 const EXPANDED_HEIGHT: f64 = 600.0;
 /// Distance between the screen edge and the centre of Clanky.
@@ -69,8 +69,7 @@ fn set_position(win: &WebviewWindow, left: f64, top: f64) -> tauri::Result<()> {
 
 /// Moves Clanky to where the preferences say he sits.
 pub fn place(win: &WebviewWindow, prefs: &Preferences) -> tauri::Result<()> {
-    let scale = win.scale_factor()?;
-    let width = win.outer_size()?.to_logical::<f64>(scale).width;
+    let width = WIDTH;
     if prefs.placement == Placement::Free {
         if let Some(anchor) = prefs.anchor.filter(|&a| on_screen(win, a)) {
             return set_position(win, anchor.x - width / 2.0, anchor.y);
@@ -88,31 +87,71 @@ pub fn place(win: &WebviewWindow, prefs: &Preferences) -> tauri::Result<()> {
     set_position(win, centre - width / 2.0, top)
 }
 
-/// Resizes the window to `width` × `height` (logical px) and keeps the top centre (where
-/// Clanky is) in place. Keeps the window inside the work area horizontally.
-pub fn fit(win: &WebviewWindow, width: f64, height: f64) -> tauri::Result<()> {
-    let width = width.clamp(MIN_SIZE.0, 640.0);
-    let height = height.clamp(MIN_SIZE.1, 900.0);
+/// Fixed window width: room for the open bubble and its shadow. The window never changes
+/// width or moves when the bubble opens, so Clanky can't jump; the empty area around him
+/// lets clicks through (see [`watch_cursor`]).
+pub const WIDTH: f64 = 420.0;
+
+/// Sets the window height (logical px). The top edge stays put, so nothing on screen moves.
+pub fn fit(win: &WebviewWindow, height: f64) -> tauri::Result<()> {
+    let height = height.clamp(MIN_HEIGHT, 900.0);
     let scale = win.scale_factor()?;
-    let pos = win.outer_position()?.to_logical::<f64>(scale);
     let size = win.outer_size()?.to_logical::<f64>(scale);
-    if (size.width - width).abs() < 0.5 && (size.height - height).abs() < 0.5 {
+    if (size.width - WIDTH).abs() < 0.5 && (size.height - height).abs() < 0.5 {
         return Ok(());
     }
-    let mut left = pos.x + (size.width - width) / 2.0;
-    if let Some((x, _, area_width, _)) = work_area(win) {
-        left = left.clamp(x, (x + area_width - width).max(x));
-    }
-    // Shrink before moving, or move before growing, so the window never covers more of
-    // the desktop than either layout needs.
-    if width < size.width {
-        win.set_size(LogicalSize::new(width, height))?;
-        set_position(win, left, pos.y)?;
-    } else {
-        set_position(win, left, pos.y)?;
-        win.set_size(LogicalSize::new(width, height))?;
-    }
-    Ok(())
+    win.set_size(LogicalSize::new(WIDTH, height))
+}
+
+/// A rectangle in logical px, relative to the window's top-left corner.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The parts of the window that take clicks: Clanky, and the bubble when it is open.
+static HIT_REGIONS: Mutex<Vec<Rect>> = Mutex::new(Vec::new());
+
+pub fn set_hit_regions(regions: Vec<Rect>) {
+    *HIT_REGIONS.lock().unwrap() = regions;
+}
+
+/// Lets clicks pass through the window wherever the cursor is not over Clanky or the
+/// bubble. The OS can't do this for a transparent window by itself, so the cursor is
+/// checked a few times per second.
+pub fn watch_cursor(win: &WebviewWindow) {
+    const INTERVAL: Duration = Duration::from_millis(40);
+    let win = win.clone();
+    std::thread::spawn(move || {
+        let mut ignoring: Option<bool> = None;
+        loop {
+            std::thread::sleep(INTERVAL);
+            let (Ok(cursor), Ok(pos), Ok(scale)) = (
+                win.cursor_position(),
+                win.outer_position(),
+                win.scale_factor(),
+            ) else {
+                if win.is_visible().is_err() {
+                    return; // window is gone
+                }
+                continue;
+            };
+            let x = (cursor.x - pos.x as f64) / scale;
+            let y = (cursor.y - pos.y as f64) / scale;
+            let over = HIT_REGIONS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+            let ignore = !over;
+            if ignoring != Some(ignore) && win.set_ignore_cursor_events(ignore).is_ok() {
+                ignoring = Some(ignore);
+            }
+        }
+    });
 }
 
 /// Remembers where you drop Clanky after dragging him.

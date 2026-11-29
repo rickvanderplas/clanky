@@ -47,7 +47,7 @@ input:focus-visible,
 
 /* --- Clanky --- */
 
-/* Must match COLLAPSED_WIDTH in main.ts. */
+/* Centred in the fixed-width overlay window (overlay::WIDTH in Rust). */
 .stage {
   position: relative;
   flex-shrink: 0;

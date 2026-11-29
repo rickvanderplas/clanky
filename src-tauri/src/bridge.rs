@@ -130,10 +130,16 @@ pub fn chat_acknowledge(state: State<AppState>) -> Result<(), String> {
 
 // --- overlay window ---
 
-/// Resizes the overlay window to its content, keeping Clanky in place.
+/// Sets the overlay window's height to fit its content; nothing on screen moves.
 #[tauri::command]
-pub fn overlay_fit(window: tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
-    crate::overlay::fit(&window, width, height).map_err(|e| e.to_string())
+pub fn overlay_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), String> {
+    crate::overlay::fit(&window, height).map_err(|e| e.to_string())
+}
+
+/// The parts of the overlay that take clicks; elsewhere clicks go to the desktop.
+#[tauri::command]
+pub fn overlay_hit_regions(regions: Vec<crate::overlay::Rect>) {
+    crate::overlay::set_hit_regions(regions);
 }
 
 // --- preferences and settings window ---

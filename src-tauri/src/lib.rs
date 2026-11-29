@@ -106,6 +106,7 @@ pub fn run() {
                 }
             }
             if let Some(win) = overlay::window(app.handle()) {
+                overlay::watch_cursor(&win);
                 win.show()?;
             }
             tray::create(app.handle())?;
@@ -121,6 +122,7 @@ pub fn run() {
             bridge::chat_send,
             bridge::chat_acknowledge,
             bridge::overlay_fit,
+            bridge::overlay_hit_regions,
             bridge::prefs_get,
             bridge::prefs_set,
             bridge::settings_open,

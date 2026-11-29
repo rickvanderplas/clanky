@@ -8,10 +8,7 @@ import { Avatar } from "./avatar";
 import { api, type Preferences } from "./bridge";
 import { Bubble } from "./chat";
 
-/** Window width with only Clanky in it; the height follows his size. */
-const COLLAPSED_WIDTH = 168;
-/** Room around the bubble for its shadow. */
-const EXPANDED_WIDTH = 420;
+/** Room under the bubble for its shadow. */
 const SHADOW_SPACE = 48;
 const NUDGE_MS = 1300;
 const TYPING_MS = 800;
@@ -41,9 +38,30 @@ async function boot() {
     // offsetTop/offsetHeight ignore the pop animation's transform.
     const el = bubble.element;
     const height = bubble.isOpen ? el.offsetTop + el.offsetHeight + SHADOW_SPACE : stage.offsetHeight;
-    return api.overlayFit(bubble.isOpen ? EXPANDED_WIDTH : COLLAPSED_WIDTH, height).catch(() => {});
+    reportHitRegions();
+    return api.overlayFit(height).catch(() => {});
   };
   new ResizeObserver(() => bubble.isOpen && void fit()).observe(bubble.element);
+
+  // Tell Rust which parts take clicks; the rest of the window lets them through.
+  // offset* metrics ignore the pop animation's transform, so the region is the final one.
+  const box = (el: HTMLElement) => {
+    let x = 0, y = 0;
+    for (let n: HTMLElement | null = el; n; n = n.offsetParent as HTMLElement | null) {
+      x += n.offsetLeft;
+      y += n.offsetTop;
+    }
+    return { x, y, width: el.offsetWidth, height: el.offsetHeight };
+  };
+  function reportHitRegions() {
+    const regions = [box(avatar.element)];
+    if (bubble.isOpen) {
+      const b = box(bubble.element);
+      // Include the tail above the bubble.
+      regions.push({ ...b, y: b.y - 16, height: b.height + 16 });
+    }
+    void api.overlayHitRegions(regions).catch(() => {});
+  }
 
   const setNudge = (on: boolean) => {
     stage.classList.toggle("hop", on);

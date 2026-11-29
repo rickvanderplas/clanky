@@ -10,6 +10,8 @@ pub mod chat;
 pub mod events;
 pub mod kernel;
 pub mod module;
+pub mod preferences;
+pub mod presence;
 pub mod services;
 pub mod settings;
 pub mod sprites;

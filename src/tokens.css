@@ -1,0 +1,17 @@
+/* Brand tokens shared by all windows; see docs/BRAND.md. */
+:root {
+  --line: #4a3d35;
+  --line-strong: #5a4a3f;
+  --anthracite: #2e2826;
+  --anthracite-deep: #221e1c;
+  --copper: #c67b4b;
+  --copper-hover: #d38a5a;
+  --copper-light: #e3a27a;
+  --copper-ink: #22140c;
+  --cream: #efe6d2;
+  --muted: #c2b3a6;
+  --placeholder: #a89888;
+  --hover: #463a33;
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  color-scheme: dark;
+}

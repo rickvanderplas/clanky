@@ -4,6 +4,8 @@
 use crate::AppState;
 use clanky_core::avatar::{AvatarService, AvatarView};
 use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
+use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
+use clanky_core::presence::PresenceService;
 use clanky_core::status::{Status, StatusChanged, StatusService};
 use clanky_core::{Kernel, ModuleStatus};
 use serde::Serialize;
@@ -16,6 +18,8 @@ pub const AVATAR_VIEW_EVENT: &str = "avatar:view";
 pub const CHAT_VIEW_EVENT: &str = "chat:view";
 /// No payload: Clanky wants to talk, the UI nudges and opens the bubble.
 pub const CHAT_NUDGE_EVENT: &str = "chat:nudge";
+/// Payload is the new [`Preferences`].
+pub const PREFS_EVENT: &str = "prefs:changed";
 
 fn service<T: Send + Sync + 'static>(state: &State<AppState>) -> Result<Arc<T>, String> {
     state
@@ -43,6 +47,11 @@ pub fn forward_events(app: &AppHandle, kernel: &Kernel) {
     let handle = app.clone();
     events.subscribe::<ChatNudge>(move |_| {
         let _ = handle.emit(CHAT_NUDGE_EVENT, ());
+    });
+    let handle = app.clone();
+    events.subscribe::<PreferencesChanged>(move |e| {
+        crate::apply_preferences(&handle, Some(&e.previous), &e.current);
+        let _ = handle.emit(PREFS_EVENT, &e.current);
     });
 }
 
@@ -94,6 +103,12 @@ pub fn avatar_view(state: State<AppState>) -> Result<AvatarView, String> {
     Ok(service::<AvatarService>(&state)?.view())
 }
 
+/// How Clanky looks in a given status, e.g. for the preview in settings.
+#[tauri::command]
+pub fn avatar_view_for(state: State<AppState>, status: Status) -> Result<AvatarView, String> {
+    Ok(service::<AvatarService>(&state)?.view_for(status))
+}
+
 // --- chat ---
 
 #[tauri::command]
@@ -119,4 +134,46 @@ pub fn chat_acknowledge(state: State<AppState>) -> Result<(), String> {
 #[tauri::command]
 pub fn overlay_fit(window: tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
     crate::overlay::fit(&window, width, height).map_err(|e| e.to_string())
+}
+
+// --- preferences and settings window ---
+
+#[tauri::command]
+pub fn prefs_get(state: State<AppState>) -> Result<Preferences, String> {
+    Ok(service::<PreferencesService>(&state)?.get())
+}
+
+/// Saves the preferences and returns what was stored (out-of-range values corrected).
+#[tauri::command]
+pub fn prefs_set(state: State<AppState>, prefs: Preferences) -> Result<Preferences, String> {
+    service::<PreferencesService>(&state)?.set(prefs)
+}
+
+// Async so the window is not created on the thread that handles the command (deadlocks
+// on Windows).
+#[tauri::command]
+pub async fn settings_open(app: AppHandle) -> Result<(), String> {
+    crate::settings_window::open(&app).map_err(|e| e.to_string())
+}
+
+/// "native" when the OS draws glass behind the settings window, otherwise "solid".
+#[tauri::command]
+pub fn settings_glass() -> &'static str {
+    crate::settings_window::glass_mode()
+}
+
+// --- presence ---
+
+/// You interacted with Clanky: reset his sleep timer and wake him if he was asleep.
+#[tauri::command]
+pub fn presence_activity(state: State<AppState>) -> Result<(), String> {
+    service::<PresenceService>(&state)?.activity();
+    Ok(())
+}
+
+/// Plays the greeting; the overlay calls this once it is ready to show it.
+#[tauri::command]
+pub fn presence_greet(state: State<AppState>) -> Result<(), String> {
+    service::<PresenceService>(&state)?.greet();
+    Ok(())
 }

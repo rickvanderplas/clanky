@@ -1,0 +1,460 @@
+/* The settings window. Copper glass, see docs/BRAND.md. */
+@import "./tokens.css";
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--cream);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/*
+ * "native": the OS draws blurred glass behind the window (acrylic or vibrancy), so the
+ * page only adds the sheen and rim. "solid": no OS glass, so a solid panel.
+ */
+html[data-glass="solid"] body {
+  background: var(--anthracite);
+}
+
+html[data-glass="native"] body {
+  background: transparent;
+}
+
+.window {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid rgba(214, 140, 96, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07);
+}
+
+html[data-glass="native"] .window {
+  /* Window corners on Windows 11 and macOS are rounded by the OS. */
+  border-radius: 8px;
+}
+
+.sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(90% 45% at 12% -8%, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 60%),
+    radial-gradient(70% 70% at 100% 105%, rgba(198, 123, 75, 0.26), rgba(198, 123, 75, 0) 65%);
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--copper-light);
+  outline-offset: 2px;
+}
+
+/* --- Title bar --- */
+
+.titlebar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding-left: 18px;
+  background: rgba(18, 14, 12, 0.32);
+}
+
+.title-name {
+  font-family: "Young Serif", serif;
+  font-size: 15px;
+  color: var(--copper-light);
+}
+
+.title-page {
+  margin-left: 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.title-space {
+  flex-grow: 1;
+  align-self: stretch;
+}
+
+.win-btn {
+  width: 46px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.win-btn:hover {
+  background: #3a312c;
+  color: var(--cream);
+}
+
+.win-close:hover {
+  background: #b5432e;
+  color: #fff;
+}
+
+/* --- Layout --- */
+
+.body {
+  position: relative;
+  flex-grow: 1;
+  min-height: 0;
+  display: flex;
+}
+
+nav {
+  flex: 0 0 220px;
+  box-sizing: border-box;
+  padding: 22px 14px;
+  background: rgba(18, 14, 12, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+main {
+  flex-grow: 1;
+  min-width: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 36px clamp(20px, 4vw, 48px) 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(239, 230, 210, 0.25) transparent;
+}
+
+/* --- Sidebar --- */
+
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 8px;
+}
+
+.who-sprite {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+}
+
+.who-sprite .clanky-sprite {
+  width: 64px;
+  height: 64px;
+}
+
+.who-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.who-name {
+  font-family: "Young Serif", serif;
+  font-size: 19px;
+}
+
+.who-state {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #d6c9bc;
+  font: 500 15px "Schibsted Grotesk", sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nav:hover {
+  color: var(--cream);
+  background: #3a312c;
+}
+
+.nav[aria-current="page"] {
+  background: var(--hover);
+  color: var(--copper-light);
+}
+
+.nav-note {
+  margin: auto 8px 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* --- Content --- */
+
+.heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+}
+
+h1 {
+  margin: 0;
+  font-family: "Young Serif", serif;
+  font-weight: 400;
+  font-size: 32px;
+  line-height: 1.15;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.row-text {
+  flex: 1 1 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.row-title {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.row-desc {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.value {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--copper-light);
+}
+
+.state {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.state.on {
+  color: var(--copper-light);
+}
+
+/* --- Controls --- */
+
+.switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--anthracite-deep);
+  cursor: pointer;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: #9a8b7e;
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.25),
+    background 0.2s;
+}
+
+.switch[aria-checked="true"] {
+  background: var(--copper);
+  border-color: var(--copper);
+}
+
+.switch[aria-checked="true"]::after {
+  transform: translateX(20px);
+  background: var(--copper-ink);
+}
+
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+}
+
+.seg {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #d6c9bc;
+  font: 500 14px "Schibsted Grotesk", sans-serif;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg:hover {
+  color: var(--cream);
+}
+
+.seg[aria-pressed="true"] {
+  background: var(--cream);
+  color: var(--anthracite);
+}
+
+.range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.range input {
+  width: 220px;
+  max-width: 100%;
+  accent-color: var(--copper);
+}
+
+.range .value {
+  width: 48px;
+  text-align: right;
+}
+
+/* --- Appearance preview --- */
+
+.preview {
+  height: 230px;
+  border-radius: 11px;
+  background: rgba(18, 14, 12, 0.42);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+}
+
+.preview-sprite {
+  --scale: 1;
+  width: 144px;
+  height: 144px;
+  display: grid;
+  place-items: center;
+}
+
+.preview-sprite .clanky-sprite {
+  width: calc(96px * var(--scale));
+  height: calc(96px * var(--scale));
+  transition: width 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.25), height 0.25s cubic-bezier(0.2, 0.9, 0.3, 1.25);
+}
+
+/* --- About --- */
+
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 28px;
+}
+
+.about-sprite {
+  width: 120px;
+  height: 120px;
+  border-radius: 11px;
+  background: rgba(18, 14, 12, 0.42);
+  display: grid;
+  place-items: center;
+}
+
+.about-sprite .clanky-sprite {
+  width: 96px;
+  height: 96px;
+}
+
+.about-text {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.about-name {
+  font-family: "Young Serif", serif;
+  font-size: 24px;
+}
+
+@media (max-width: 700px) {
+  nav {
+    flex-basis: 180px;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-glass] body {
+    background: var(--anthracite);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch::after,
+  .preview-sprite .clanky-sprite {
+    transition: none;
+  }
+}

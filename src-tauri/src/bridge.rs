@@ -159,13 +159,6 @@ pub fn overlay_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), Stri
     crate::overlay::fit(&window, height).map_err(|e| e.to_string())
 }
 
-/// Shows Clanky's menu (same as the tray menu) at the cursor.
-#[tauri::command]
-pub fn overlay_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
-    let menu = crate::tray::menu(&app).map_err(|e| e.to_string())?;
-    window.popup_menu(&menu).map_err(|e| e.to_string())
-}
-
 /// The parts of the overlay that take clicks; elsewhere clicks go to the desktop.
 #[tauri::command]
 pub fn overlay_hit_regions(regions: Vec<crate::overlay::Rect>) {
@@ -444,4 +437,24 @@ pub async fn code_reject(state: State<'_, AppState>, task: TaskId) -> Result<(),
 #[tauri::command]
 pub async fn code_undo(state: State<'_, AppState>, task: TaskId) -> Result<(), String> {
     service::<CodeService>(&state)?.undo(&desktop_principal(&state)?, task)
+}
+
+// --- clipboard, for the right-click menus ---
+
+#[tauri::command]
+pub fn clipboard_read(app: AppHandle) -> Result<String, String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().read_text().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn clipboard_write(app: AppHandle, text: String) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
+/// Runs an item from Clanky's menu (the tray menu), for the in-page menu on Clanky.
+#[tauri::command]
+pub fn menu_action(app: AppHandle, id: String) {
+    crate::tray::run(&app, &id);
 }

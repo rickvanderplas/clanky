@@ -98,6 +98,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -141,7 +142,9 @@ pub fn run() {
             bridge::chat_acknowledge,
             bridge::overlay_fit,
             bridge::overlay_hit_regions,
-            bridge::overlay_menu,
+            bridge::menu_action,
+            bridge::clipboard_read,
+            bridge::clipboard_write,
             bridge::prefs_get,
             bridge::prefs_set,
             bridge::settings_open,

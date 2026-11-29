@@ -80,6 +80,8 @@ Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's
 
 ## The chat bubble
 
+- Whenever Clanky says something, the bubble pops up as a **speech bubble** with only his latest reply, in full and with Markdown formatting. No header, input or history. It does not take focus.
+- Hover over Clanky or the speech bubble and it grows into the **chat** (header, history, suggestions, input). Move away and it folds back to the speech bubble, unless you are typing. Clicking Clanky opens the chat and keeps it open until you close it.
 - It always sits **under** Clanky and points up at him with a curved, comic-style tail. The tail is glass with a copper stroke.
 - Clanky's messages are plain text on the glass, with no bubble behind them. Your replies are `cream` blocks with `anthracite` text, aligned right, with radius `8 8 2 8`.
 - Clanky's messages may use Markdown (`src/markdown.ts`, also used in the project chat and Markdown artifacts). Headings in Young Serif, bold in `cream`, links and inline code in `copper-light`, list markers in `copper`, quotes with a 2px `copper` left rule. Code blocks sit in an inner well (`rgba(18, 14, 12, 0.5)`, inset shadow) with a faint copper rim `rgba(214, 140, 96, 0.22)`, radius 8, and the language in `muted` above the code. Your own replies stay plain text.
@@ -118,7 +120,7 @@ Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's
 
 ## Voice
 
-Clanky talks like a quick-witted butler: short, specific and helpful, with an occasional dry remark that is never at your expense. Replies are a few sentences unless you ask for more. With children he keeps it simple and kind.
+Clanky talks like a quick-witted butler: short, specific and helpful, with an occasional dry remark that is never at your expense. Replies are one to three sentences, short enough to read in the speech bubble, unless you ask for more. With children he keeps it simple and kind.
 
 | Do | Don't |
 |---|---|

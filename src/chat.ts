@@ -1,6 +1,10 @@
 /**
  * The chat bubble under Clanky. It draws the `ChatView` it gets from Rust and passes what
  * you type back; the conversation itself lives in `clanky-core`.
+ *
+ * Two modes: a speech bubble with only Clanky's latest reply, shown whenever he says
+ * something, and the full chat (history, suggestions, input) while you hover or after you
+ * click him.
  */
 import { api, type ChatView } from "./bridge";
 import { renderMarkdown } from "./markdown";
@@ -29,6 +33,7 @@ export class Bubble {
   /** While Clanky "types" his opening line, his newest message stays hidden. */
   private holdBack = false;
   private showSuggestions = true;
+  private mode: "speech" | "chat" = "chat";
 
   constructor(private onClose: () => void) {
     this.element.className = "bubble";
@@ -75,6 +80,35 @@ export class Bubble {
     return !this.element.hidden;
   }
 
+  get isChat(): boolean {
+    return this.mode === "chat";
+  }
+
+  /** True while the input has focus. */
+  get isTyping(): boolean {
+    return document.activeElement === this.input;
+  }
+
+  /** Something to show as a speech bubble: Clanky's answer to your last message, or
+   *  that he is still working on it. */
+  get hasSpeech(): boolean {
+    return this.speech().length > 0 || this.view.thinking || this.view.answering;
+  }
+
+  setMode(mode: "speech" | "chat"): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.element.classList.toggle("speech", mode === "speech");
+    if (mode === "speech" && this.isTyping) this.input.blur();
+    this.render();
+  }
+
+  /** Clanky's latest message, if nothing you said came after it. */
+  private speech() {
+    const last = this.view.messages.at(-1);
+    return last?.author === "clanky" ? [last] : [];
+  }
+
   /** True while you are typing or Clanky is answering: not a good moment to close. */
   get isBusy(): boolean {
     return this.view.answering || this.input.value.trim() !== "";
@@ -110,7 +144,7 @@ export class Bubble {
 
   private render(): void {
     const v = this.view;
-    let messages = v.messages;
+    let messages = this.mode === "speech" ? this.speech() : v.messages;
     if (this.holdBack && messages.at(-1)?.author === "clanky") messages = messages.slice(0, -1);
     const thinking = v.thinking || this.holdBack;
 
@@ -139,7 +173,7 @@ export class Bubble {
     messages.forEach((m) => this.seen.add(m.id));
     this.thinking.hidden = !thinking;
 
-    const chips = thinking || v.answering || !this.showSuggestions ? [] : v.suggestions;
+    const chips = thinking || v.answering || !this.showSuggestions || this.mode === "speech" ? [] : v.suggestions;
     this.chips.hidden = chips.length === 0;
     this.chips.replaceChildren(
       ...chips.map((label) => {

@@ -1,10 +1,10 @@
-"""Gereedschap om Clanky-frames uit te tekenen: basis-pose, ogen en effecten."""
+"""Helpers for drawing Clanky frames: base pose, eyes and effects."""
 import sys
 import cv2
 import numpy as np
 import face
 
-FR = None  # map met gesneden bronframes; gezet door build.py
+FR = None  # directory with the cut source frames; set by build.py
 SS = 6
 
 
@@ -40,7 +40,7 @@ def load(name, c, main_only=True):
 
 
 def find_eyes(img, box):
-    """Blauwe oog-componenten binnen het scherm -> lijst (cx, cy, w, h)."""
+    """Blue eye components inside the screen -> list of (cx, cy, w, h)."""
     x0, y0, x1, y1 = box
     b, g, r = [img[y0:y1, x0:x1, i].astype(int) for i in range(3)]
     m = ((b > r + 60) & (b > 120)).astype(np.uint8)
@@ -50,7 +50,7 @@ def find_eyes(img, box):
 
 
 def shift_region(img, y_split, dy, above=True):
-    """Verschuift alles boven (of onder) y_split met dy pixels; schuift over de rest heen."""
+    """Shifts everything above y_split by dy pixels, drawn over the rest."""
     if dy == 0:
         return img
     layer = np.zeros_like(img)
@@ -67,7 +67,7 @@ def shift_region(img, y_split, dy, above=True):
 
 
 def translate(img, dx, dy):
-    """Hele figuur verschuiven met hele pixels."""
+    """Moves the whole figure by whole pixels."""
     out = np.zeros_like(img)
     h, w = img.shape[:2]
     xs0, xd0 = max(0, -dx), max(0, dx)
@@ -77,7 +77,7 @@ def translate(img, dx, dy):
     return out
 
 
-# ---------- effectenlaag (supersampled tekenen, dan verkleinen) ----------
+# ---------- effects layer (draw supersampled, then downscale) ----------
 
 class Layer:
     def __init__(self, shape):
@@ -133,7 +133,7 @@ class Layer:
 
 
 def over(base, layer):
-    """layer: float RGBA 0..1 (premultiplied-achtig via alpha-over)."""
+    """layer: premultiplied float RGBA 0..1 from Layer.result()."""
     out = base.astype(np.float32) / 255
     a = layer[..., 3:]
     rgb = np.where(a > 1e-4, layer[..., :3] / np.maximum(a, 1e-4), 0)  # Layer is premultiplied
@@ -149,7 +149,7 @@ def arc_pts(cx, cy, r, a0, a1, n=24):
     return np.stack([cx + r * np.cos(t), cy + r * np.sin(t)], 1)
 
 
-# ---------- effecten ----------
+# ---------- effects ----------
 INK = (28, 20, 18)
 
 
@@ -209,9 +209,9 @@ def drop(L, x, y, s=1.0, alpha=1.0):
            (245, 205, 130), alpha, outline=(120, 60, 20), ow=0.5)
 
 
-# ---------- schalen naar 96x96 ----------
+# ---------- scale to 96x96 ----------
 OUT = 96
-CROP = (16, 0, 176, 160)  # vierkant rond de robot in de 192x160-cel
+CROP = (16, 0, 176, 160)  # square around the robot in the 192x160 cell
 
 
 def to96(img):

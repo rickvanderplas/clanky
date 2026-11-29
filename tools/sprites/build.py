@@ -1,9 +1,9 @@
-"""Bouwt Clanky's 60fps-sprites (96x96) uit de bronsheet.
+"""Builds Clanky's 60 fps sprites (96x96) from the source sheet.
 
-Geen morphing: elke animatie gebruikt een of meer poses uit de bronsheet,
-met opnieuw getekende ogen en effecten en beweging in code (zie anims.py).
+No morphing: every animation uses one or more poses from the source sheet,
+with redrawn eyes and effects and motion done in code (see anims.py).
 
-Gebruik: python tools/sprites/build.py
+Usage: python tools/sprites/build.py
 """
 import json
 import sys
@@ -24,12 +24,12 @@ ROOT = HERE.parent.parent
 SRC = ROOT / "assets/sprites/clanky/source/clanky-sheet.png"
 OUT = ROOT / "assets/sprites/clanky"
 
-# animatie -> (loop)
+# animation -> loops
 SHEETS = {
     "idle": True, "working": True, "thinking": True, "waiting": True, "sleeping": True,
     "success": False, "error": False, "greeting": False,
 }
-# status-id van de app -> animatie
+# app status id -> animation
 STATUS = {
     "idle": "idle", "thinking": "thinking", "reading": "working", "writing": "working",
     "running": "working", "subagents": "working", "compacting": "working",
@@ -54,7 +54,7 @@ def main():
             print(f"{name}: {len(frames)} frames")
         for status, name in STATUS.items():
             manifest["animations"][status] = entries[name]
-        for name in ("greeting", "sleeping"):  # extra, nog niet aan een status gekoppeld
+        for name in ("greeting", "sleeping"):  # extra, not mapped to a status yet
             manifest["animations"][name] = entries[name]
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 

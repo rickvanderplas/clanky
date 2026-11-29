@@ -38,13 +38,13 @@ def thinking(n=180):
     F = Face(base)
     out = []
     for f in range(n):
-        look = ramp(f, 0, 1)  # kijkt omhoog-rechts
+        look = ramp(f, 0, 1)  # looks up and to the right
         op = blink_curve(f, [60, 150]) * 0.9
         im = F.draw(dx=1.4, dy=-1.2, open=op, glow=0.9 + 0.1 * np.sin(f / n * 4 * np.pi))
         im = breathe(im, F.neck, f)
         L = Layer(im.shape)
         for k, off in enumerate([0]):
-            t = (f % 90) / 90.0  # één vraagteken per 1,5 s
+            t = (f % 90) / 90.0  # one question mark every 1.5 s
             if t > 0.95: continue
             s = (0.6 + 0.5 * ease(t / 0.12)) if t < 0.12 else 1.1 - 0.1 * ease((t - 0.12) / 0.1)
             a = ease(t / 0.08) * (1 - ease((t - 0.75) / 0.2))
@@ -61,12 +61,12 @@ def waiting(n=180):
     F = Face(base)
     out = []
     for f in range(n):
-        down = 1 - ramp(f, 100, 108) + ramp(f, 140, 148)  # kijkt naar horloge, even op
+        down = 1 - ramp(f, 100, 108) + ramp(f, 140, 148)  # looks at the watch, briefly looks up
         op = blink_curve(f, [40, 120, 170])
         im = F.draw(dx=1.5 * down, dy=1.8 * down, open=op * (0.85 + 0.15 * (1 - down)))
         im = breathe(im, F.neck, f)
         L = Layer(im.shape)
-        # glinstering op het horloge
+        # glint on the watch
         t = (f % 90) / 90
         if t < 0.25:
             s = np.sin(t / 0.25 * np.pi)
@@ -78,14 +78,14 @@ def waiting(n=180):
 # ---------------- working ----------------
 def working(n=120):
     base = kit.load('working', 0)
-    base[95:110, 131:155] = 0  # oude rookkrul van de bron weg; wordt opnieuw getekend
+    base[95:110, 131:155] = 0  # remove the source smoke curl; it is redrawn below
     F = Face(base, w=9, h=4.5)
     out = []
     for f in range(n):
         scan = 1.2 * np.sin(f / n * 2 * np.pi)
         op = blink_curve(f, [70], close=3, hold=1, reopen=4)
         im = F.draw(dx=scan, dy=0, open=op)
-        # typen: handen om beurten 1 px omlaag
+        # typing: hands alternately move down
         beat = (f // 5) % 4
         if beat == 1:
             im = shift_box(im, (62, 120, 82, 142), 2)
@@ -120,7 +120,7 @@ def success(n=90):
     out = []
     for f in range(n):
         im = F.draw(happy=True, glow=1.0)
-        # hupje: inzakken, springen, landen
+        # hop: crouch, jump, land
         if f < 8: dy = round(2 * ramp(f, 0, 8))
         elif f < 30: dy = round(2 - 9 * np.sin((f - 8) / 22 * np.pi))
         elif f < 40: dy = round(1.5 * np.sin((f - 30) / 10 * np.pi))
@@ -169,7 +169,7 @@ def sleeping(n=180):
     for f in range(n):
         p = f % 90
         dy = 1 if 30 <= p < 75 else 0
-        im = kit.shift_region(base, 118, dy)  # hoed en hoofd zakken mee bij uitademen
+        im = kit.shift_region(base, 118, dy)  # hat and head sink on the exhale
         L = Layer(im.shape)
         for k in range(3):
             t = ((f + k * 60) % 180) / 180
@@ -181,7 +181,7 @@ def sleeping(n=180):
 
 # ---------------- greeting ----------------
 def greeting():
-    """Pose-naar-pose uit de bron (10 fps), effect '))' vloeiend getekend."""
+    """Pose-to-pose from the source (10 fps); the '))' effect is drawn smoothly at 60 fps."""
     keys = [kit.load('greeting', c) for c in range(9)]
     out = []
     for c, img in enumerate(keys):

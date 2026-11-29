@@ -1,10 +1,10 @@
-"""Gezichtsscherm van Clanky: originele ogen wegpoetsen en ogen opnieuw tekenen."""
+"""Clanky's face screen: erase the original eyes and draw new ones."""
 import cv2
 import numpy as np
 
-SS = 8  # supersampling bij het tekenen
+SS = 8  # supersampling factor while drawing
 
-# BGR-kleuren, gemeten uit de bronsheet
+# BGR colours, sampled from the source sheet
 HALO = (210, 95, 14)
 EDGE = (235, 120, 25)
 BODY = (252, 175, 60)
@@ -17,7 +17,7 @@ def screen_mask(img, box):
     dark = (r + g + b < 140) | ((b > r + 30) & (b > 50))
     m = np.zeros(img.shape[:2], np.uint8)
     m[y0:y1, x0:x1] = dark[y0:y1, x0:x1]
-    # grootste samenhangende gebied = het scherm
+    # largest connected region = the screen
     n, lab, st, _ = cv2.connectedComponentsWithStats(m, 4)
     i = 1 + int(np.argmax(st[1:, 4]))
     m = (lab == i).astype(np.uint8)
@@ -26,14 +26,14 @@ def screen_mask(img, box):
 
 
 def clean_screen(img, box):
-    """Verwijdert de getekende ogen; vult met de schermkleur eromheen."""
+    """Removes the painted eyes and fills them with the surrounding screen colour."""
     out = img.copy()
     m = screen_mask(img, box)
     b, g, r = [img[..., i].astype(int) for i in range(3)]
     eyes = ((b > r + 25) & (b > 45) & (m > 0)).astype(np.uint8)
     eyes = cv2.dilate(eyes, np.ones((3, 3), np.uint8)) & m
     out[..., :3] = cv2.inpaint(np.ascontiguousarray(img[..., :3]), eyes, 4, cv2.INPAINT_TELEA)
-    # zachte, licht gestructureerde vulling: iets blur binnen het gat
+    # soft fill: slight blur inside the hole
     blur = cv2.GaussianBlur(out[..., :3], (5, 5), 0)
     out[..., :3][eyes > 0] = blur[eyes > 0]
     return out, cv2.erode(m, np.ones((2, 2), np.uint8))
@@ -64,7 +64,7 @@ def _rrect(shape_ss, cx, cy, w, h, r):
 
 
 def _arc(shape_ss, cx, cy, w, h, thick):
-    """Omgekeerde U (blije ogen)."""
+    """Upside-down U (happy eyes)."""
     m = np.zeros(shape_ss, np.uint8)
     cv2.ellipse(m, (int(cx * SS), int((cy + h / 2) * SS)), (int(w / 2 * SS), int(h * SS)), 0, 180, 360, 255,
                 int(thick * SS), lineType=cv2.LINE_AA)
@@ -72,15 +72,15 @@ def _arc(shape_ss, cx, cy, w, h, thick):
 
 
 def eye_layer(shape, eyes, glow=1.0, box=None):
-    """eyes: lijst van dicts {cx, cy, w, h, open (0..1), happy (0..1)}.
-    box: (x0, y0, x1, y1) gebied waarbinnen getekend wordt (sneller)."""
+    """eyes: list of dicts {cx, cy, w, h, open (0..1), happy (0..1)}.
+    box: (x0, y0, x1, y1) region to draw in (faster)."""
     x0, y0, x1, y1 = box or (0, 0, shape[1], shape[0])
     c = _canvas((y1 - y0, x1 - x0))
     hs, ws = c.shape[:2]
     eyes = [dict(e, cx=e["cx"] - x0, cy=e["cy"] - y0) for e in eyes]
     for e in eyes:
         h = max(1.2, e["h"] * e.get("open", 1.0))
-        cy = e["cy"] + (e["h"] - h) * 0.35  # oogleden sluiten iets naar beneden
+        cy = e["cy"] + (e["h"] - h) * 0.35  # eyelids close slightly downwards
         if e.get("happy", 0) > 0.5:
             body = _arc((hs, ws), e["cx"], e["cy"] - 1.5, e["w"] + 0.5, e["h"] * 0.6, 2.6)
             core = _arc((hs, ws), e["cx"] - 0.2, e["cy"] - 1.7, e["w"] - 0.3, e["h"] * 0.55, 1.0)

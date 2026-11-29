@@ -9,10 +9,10 @@ def shift_head(img, neck_y, dy):
     head = img[:neck_y]
     out[dy:neck_y + dy] = np.where(head[..., 3:] > 0, head, out[dy:neck_y + dy]) if dy > 0 else head
     if dy > 0:
-        # bovenrand vrijmaken waar het hoofd vandaan schoof
+        # clear the top rows the head moved away from
         top = img[:neck_y].copy()
         out[:dy] = 0
-        # samengesteld: hoofd over romp
+        # composite: head over torso
         layer = np.zeros_like(img); layer[dy:neck_y + dy] = head
         body = img.copy(); body[:neck_y] = 0
         a = layer[..., 3:].astype(np.float32) / 255
@@ -21,7 +21,7 @@ def shift_head(img, neck_y, dy):
     return out
 
 def sharpen(img, amount=0.7, sigma=0.8):
-    """Unsharp mask op premultiplied kleur, alpha ongemoeid op de randen na."""
+    """Unsharp mask on premultiplied colour; alpha is left untouched."""
     f = img.astype(np.float32)
     al = f[..., 3:] / 255
     pm = f[..., :3] * al
@@ -33,12 +33,12 @@ def sharpen(img, amount=0.7, sigma=0.8):
     return out
 
 def render(src, n=180):
-    # (verscherpen teruggedraaid op verzoek)
+    # (sharpening intentionally disabled)
     clean, clip = face.clean_screen(src, (84, 60, 125, 90))
     E = [dict(cx=95.5, cy=76, w=7.5, h=13), dict(cx=115.5, cy=73.5, w=7, h=12.5)]
     frames = []
     for f in range(n):
-        # knipperen
+        # blinking
         def blink(a): return 1 - ramp(f, a, a + 4) + ramp(f, a + 6, a + 11)
         op = min(blink(46), 1.0)
         happy = 120 <= f < 170

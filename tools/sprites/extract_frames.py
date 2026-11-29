@@ -1,12 +1,12 @@
-"""Snijdt de Clanky-animatiesheet in losse, uitgelijnde RGBA-frames.
+"""Cuts the Clanky animation sheet into separate, aligned RGBA frames.
 
-Bron: 8 rijen (animaties) x 9 kolommen (frames), kolompitch 160 px, met labels
-in de linker 150 px. Elk pixel krijgt een cel toegewezen via de component
-(robot of effect) waar het bij hoort, zodat effecten die over een celgrens
-steken bij het juiste frame blijven. Rijen worden per animatie verankerd op de
-voeten van frame 1, zodat de beweging binnen een rij behouden blijft.
+Source: 8 rows (animations) x 9 columns (frames), 160 px column pitch, with
+labels in the left 150 px. Each pixel is assigned to a cell through the
+component (robot or effect) it belongs to, so effects that cross a cell border
+stay with the right frame. Each row is anchored on the feet of its first frame,
+so motion within a row is preserved.
 
-Gebruik: python extract_frames.py <sheet.png> <uitvoermap>
+Usage: python extract_frames.py <sheet.png> <output_dir>
 """
 import json
 import sys
@@ -18,18 +18,18 @@ import numpy as np
 ANIMATIONS = ["idle", "working", "thinking", "success", "error", "waiting", "greeting", "sleeping"]
 COLS = 9
 PITCH_X = 160
-COL0_X = 150  # linkergrens van kolom 0; effecten rechts van de robot horen bij die robot
+COL0_X = 150  # left edge of column 0; effects right of a robot belong to that robot
 LABEL_W = 150
-# Grenzen tussen de rijen: midden tussen onderkant robot en bovenkant volgende robot.
+# Row borders: halfway between the bottom of a robot and the top of the next one.
 ROW_EDGES = [0, 143, 272, 406, 534, 663, 787, 905, 1024]
 CELL_W, CELL_H = 192, 160
-BASELINE = 150  # y van de voeten in de uitvoercel
+BASELINE = 150  # y of the feet in the output cell
 ALPHA_MIN = 8
 
 
 def main(src: Path, out_dir: Path) -> None:
     im = cv2.imread(str(src), cv2.IMREAD_UNCHANGED)
-    assert im is not None and im.shape[2] == 4, "verwacht een RGBA-PNG"
+    assert im is not None and im.shape[2] == 4, "expected an RGBA PNG"
     H, W = im.shape[:2]
     a = im[..., 3].copy()
     a[:, :LABEL_W] = 0
@@ -49,7 +49,7 @@ def main(src: Path, out_dir: Path) -> None:
         col = int(np.clip((gx.mean() - COL0_X) // PITCH_X, 0, COLS - 1))
         cell[gy, gx] = gr[0] * COLS + col
 
-    # Zachte randen en gloed (lage alpha) bij de dichtstbijzijnde cel voegen.
+    # Attach soft edges and glow (low alpha) to the nearest cell.
     for _ in range(6):
         todo = (cell < 0) & (a > 0)
         if not todo.any():
@@ -64,7 +64,7 @@ def main(src: Path, out_dir: Path) -> None:
     meta = {"cell": [CELL_W, CELL_H], "baseline": BASELINE, "animations": {}}
     out_dir.mkdir(parents=True, exist_ok=True)
     for r, name in enumerate(ANIMATIONS):
-        # Anker: voeten en horizontaal midden van de robot in frame 1 (alpha > 128).
+        # Anchor: feet and horizontal centre of the robot in frame 1 (alpha > 128).
         m0 = (cell == r * COLS) & (a > 128)
         y_idx, x_idx = np.nonzero(m0)
         foot_y = int(y_idx.max()) + 1

@@ -5,6 +5,7 @@ use crate::identity::{Directory, Principal, Role, UserId};
 use crate::memory::{MemoryStore, UserScope};
 use crate::message::{Message, ToolCall};
 use crate::policy::{Decision, Policy};
+use crate::project::{Project, ProjectError, ProjectId, ProjectService};
 use crate::provider::{ModelProvider, ModelRequest, ProviderError};
 use crate::tool::{ToolContext, ToolRegistry, ToolSpec};
 use clanky_core::status::{Status, StatusService};
@@ -58,6 +59,8 @@ pub struct Turn<'a> {
     /// Identity claimed by the channel; `None` on a local channel means the active local user.
     pub speaker: Option<&'a str>,
     pub text: &'a str,
+    /// The project the conversation runs in; the speaker must be a member.
+    pub project: Option<ProjectId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +77,7 @@ pub enum AgentError {
     /// The speaker may only use a local model and none is configured.
     NoLocalProvider,
     StepLimit(usize),
+    Project(ProjectError),
 }
 
 impl fmt::Display for AgentError {
@@ -82,6 +86,7 @@ impl fmt::Display for AgentError {
             Self::Provider(e) => write!(f, "model error: {e}"),
             Self::NoLocalProvider => f.write_str("this user may only use a local model"),
             Self::StepLimit(n) => write!(f, "stopped after {n} steps without an answer"),
+            Self::Project(e) => e.fmt(f),
         }
     }
 }
@@ -113,7 +118,8 @@ impl StatusSink for StatusService {
     }
 }
 
-type SessionKey = (UserId, String);
+/// User, conversation and project: switching project starts a new session.
+type SessionKey = (UserId, String, Option<ProjectId>);
 
 pub struct Agent {
     config: AgentConfig,
@@ -122,6 +128,7 @@ pub struct Agent {
     tools: Arc<ToolRegistry>,
     directory: Arc<Directory>,
     memory: Arc<dyn MemoryStore>,
+    projects: Option<Arc<ProjectService>>,
     policy: Arc<Policy>,
     confirmer: Arc<dyn Confirmer>,
     status: Option<Arc<dyn StatusSink>>,
@@ -142,6 +149,7 @@ impl Agent {
             tools,
             directory,
             memory,
+            projects: None,
             policy: Arc::new(Policy::new()),
             confirmer: Arc::new(DenyAll),
             status: None,
@@ -160,6 +168,17 @@ impl Agent {
         self
     }
 
+    /// Lets turns run inside projects.
+    pub fn with_projects(mut self, projects: Arc<ProjectService>) -> Self {
+        self.projects = Some(projects);
+        self
+    }
+
+    /// Who is speaking on `channel`.
+    pub fn principal(&self, channel: &str, speaker: Option<&str>) -> Principal {
+        self.directory.resolve(channel, speaker)
+    }
+
     pub fn with_policy(mut self, policy: Arc<Policy>) -> Self {
         self.policy = policy;
         self
@@ -175,12 +194,16 @@ impl Agent {
         self
     }
 
-    /// The stored conversation of one user, oldest first.
+    /// The stored conversation of one user outside any project, oldest first.
     pub fn history(&self, user: &UserId, conversation_id: &str) -> Vec<Message> {
+        self.session(&(user.clone(), conversation_id.to_string(), None))
+    }
+
+    fn session(&self, key: &SessionKey) -> Vec<Message> {
         self.sessions
             .lock()
             .unwrap()
-            .get(&(user.clone(), conversation_id.to_string()))
+            .get(key)
             .cloned()
             .unwrap_or_default()
     }
@@ -208,11 +231,26 @@ impl Agent {
         on_text: &mut dyn FnMut(&str),
     ) -> Result<TurnOutcome, AgentError> {
         let provider = self.provider_for(principal)?;
-        let key = (principal.user.clone(), turn.conversation_id.to_string());
-        let mut messages = self.history(&key.0, &key.1);
+        let project = match turn.project {
+            Some(id) => Some(
+                self.projects
+                    .as_ref()
+                    .ok_or(AgentError::Project(ProjectError::NotFound))?
+                    .get(principal, id)
+                    .map_err(AgentError::Project)?,
+            ),
+            None => None,
+        };
+        let project = project.as_ref();
+        let key = (
+            principal.user.clone(),
+            turn.conversation_id.to_string(),
+            turn.project,
+        );
+        let mut messages = self.session(&key);
         messages.push(Message::User {
             text: turn.text.to_string(),
-            context: self.recall(principal, turn.text),
+            context: self.recall(principal, project, turn.text),
         });
 
         let tools: Vec<ToolSpec> = if provider.supports_tools() {
@@ -224,7 +262,7 @@ impl Agent {
         } else {
             Vec::new()
         };
-        let system = self.system_prompt(principal);
+        let system = self.system_prompt(principal, project);
         // Text of every step, shown as separate paragraphs.
         let mut paragraphs: Vec<String> = Vec::new();
 
@@ -268,7 +306,7 @@ impl Agent {
 
             self.set_status(Status::Running);
             for call in calls {
-                let (content, is_error) = match self.run_tool(principal, turn, &call) {
+                let (content, is_error) = match self.run_tool(principal, project, turn, &call) {
                     Ok(out) => (out, false),
                     Err(err) => (err, true),
                 };
@@ -285,6 +323,7 @@ impl Agent {
     fn run_tool(
         &self,
         principal: &Principal,
+        project: Option<&Project>,
         turn: Turn,
         call: &ToolCall,
     ) -> Result<String, String> {
@@ -308,6 +347,7 @@ impl Agent {
         let ctx = ToolContext {
             principal,
             conversation_id: turn.conversation_id,
+            project,
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             tool.call(&ctx, call.input.clone())
@@ -335,7 +375,7 @@ impl Agent {
 
     /// Stable for a user, so the prompt cache and the model's reasoning stay valid across
     /// turns. Anything that changes per turn goes into the user message instead.
-    fn system_prompt(&self, principal: &Principal) -> String {
+    fn system_prompt(&self, principal: &Principal, project: Option<&Project>) -> String {
         let mut prompt = self.config.persona.clone();
         let tone = tone_for(principal.role);
         if !tone.is_empty() {
@@ -348,14 +388,35 @@ impl Agent {
                 principal.display_name, principal.role
             ));
         }
+        if let Some(p) = project {
+            prompt.push_str(&format!(
+                "\n\nThis conversation is in the project \"{}\".",
+                p.name
+            ));
+            if !p.instructions.is_empty() {
+                prompt.push_str("\nProject instructions from its owner:\n");
+                prompt.push_str(&p.instructions);
+            }
+            if !p.sources.is_empty() {
+                let labels: Vec<String> = p.sources.iter().map(|s| s.label()).collect();
+                prompt.push_str(&format!("\nSources: {}.", labels.join(", ")));
+            }
+        }
         prompt
     }
 
     /// Memories relevant to this turn, as context for the user message.
-    fn recall(&self, principal: &Principal, text: &str) -> Option<String> {
-        let memories =
-            self.memory
-                .recall(&UserScope::of(principal), text, self.config.memory_limit);
+    fn recall(
+        &self,
+        principal: &Principal,
+        project: Option<&Project>,
+        text: &str,
+    ) -> Option<String> {
+        let scope = match project {
+            Some(p) => UserScope::in_project(principal, p),
+            None => UserScope::of(principal),
+        };
+        let memories = self.memory.recall(&scope, text, self.config.memory_limit);
         if memories.is_empty() {
             return None;
         }
@@ -493,6 +554,7 @@ mod tests {
             channel,
             speaker,
             text,
+            project: None,
         }
     }
 
@@ -647,5 +709,100 @@ mod tests {
             agent.run_turn(turn("desktop", None, "go"), &mut |_| {}),
             Err(AgentError::StepLimit(2))
         );
+    }
+    #[test]
+    fn project_turns_get_instructions_memory_and_their_own_session() {
+        use crate::project::{InMemoryProjects, ProjectService, ProjectUpdate, Source};
+        let mut st = setup(Some(Arc::new(MockProvider::default())));
+        let projects = Arc::new(ProjectService::new(
+            Arc::new(InMemoryProjects::new()),
+            st.memory.clone(),
+        ));
+        st.agent = st.agent.with_projects(projects.clone());
+        let owner = st.agent.principal("desktop", None);
+        let project = projects.create(&owner, "Clanky").unwrap();
+        projects
+            .update(
+                &owner,
+                project.id,
+                ProjectUpdate {
+                    instructions: Some("Everything in English.".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        projects
+            .add_source(
+                &owner,
+                project.id,
+                Source::Repo {
+                    path: "/src/clanky".into(),
+                    remote: None,
+                },
+            )
+            .unwrap();
+
+        // The model saves a project decision, then answers.
+        st.provider.push(Ok(ModelResponse {
+            tool_calls: vec![ToolCall {
+                id: "call-1".into(),
+                name: "memory_remember".into(),
+                input: json!({"text": "Branches use feat/ names", "scope": "project"}),
+            }],
+            ..ModelResponse::default()
+        }));
+        st.provider.push(Ok(text("Noted.")));
+        let in_project = Turn {
+            project: Some(project.id),
+            ..turn("desktop", None, "name branches feat/")
+        };
+        st.agent.run_turn(in_project, &mut |_| {}).unwrap();
+
+        let system = &st.provider.requests()[0].system;
+        assert!(system.contains("project \"Clanky\""));
+        assert!(system.contains("Everything in English."));
+        assert!(system.contains("Sources: repo clanky."));
+
+        // Recalled inside the project, not outside it; sessions are separate.
+        st.provider.push(Ok(text("Yes.")));
+        st.agent
+            .run_turn(
+                Turn {
+                    project: Some(project.id),
+                    ..turn("desktop", None, "how do we name branches?")
+                },
+                &mut |_| {},
+            )
+            .unwrap();
+        let req = st.provider.requests().last().unwrap().clone();
+        assert!(matches!(&req.messages.last().unwrap(),
+            Message::User { context: Some(c), .. } if c.contains("feat/")));
+        st.provider.push(Ok(text("No idea.")));
+        st.agent
+            .run_turn(
+                turn("desktop", None, "how do we name branches?"),
+                &mut |_| {},
+            )
+            .unwrap();
+        let req = st.provider.requests().last().unwrap().clone();
+        assert_eq!(req.messages.len(), 1);
+        assert!(!req.system.contains("Clanky\""));
+        assert!(matches!(
+            &req.messages[0],
+            Message::User { context: None, .. }
+        ));
+
+        // A speaker outside the project cannot run turns in it.
+        let err = st
+            .agent
+            .run_turn(
+                Turn {
+                    project: Some(project.id),
+                    ..turn("ios", Some("kid-phone"), "hi")
+                },
+                &mut |_| {},
+            )
+            .unwrap_err();
+        assert_eq!(err, AgentError::Project(ProjectError::NotFound));
     }
 }

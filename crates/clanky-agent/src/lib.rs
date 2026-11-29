@@ -15,6 +15,7 @@ pub mod memory;
 pub mod message;
 pub mod module;
 pub mod policy;
+pub mod project;
 pub mod provider;
 pub mod tool;
 
@@ -25,5 +26,9 @@ pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
 pub use message::{Message, ToolCall};
 pub use module::AgentModule;
 pub use policy::{Decision, Policy};
+pub use project::{
+    InMemoryProjects, Project, ProjectError, ProjectId, ProjectRole, ProjectService, ProjectUpdate,
+    Source,
+};
 pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};

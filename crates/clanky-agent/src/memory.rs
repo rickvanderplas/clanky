@@ -1,7 +1,9 @@
 //! Scoped memory. Every read and write takes a [`UserScope`], which can only be built
-//! from a [`Principal`], so code cannot reach another user's private memories.
+//! from a [`Principal`] (and the open [`Project`]), so code cannot reach another user's
+//! private memories or a project the speaker is not in.
 
 use crate::identity::{Principal, Role, UserId};
+use crate::project::{Project, ProjectId};
 use crate::tool::{Effect, Tool, ToolContext, ToolError, ToolSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -16,6 +18,8 @@ pub enum Scope {
     Private,
     /// Shared by all verified members of the household.
     Household,
+    /// Shared by the members of one project, recalled only inside it.
+    Project(ProjectId),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -35,6 +39,8 @@ pub struct UserScope {
     private: bool,
     household_read: bool,
     household_write: bool,
+    /// The open project and whether this speaker may write its memory.
+    project: Option<(ProjectId, bool)>,
 }
 
 impl UserScope {
@@ -45,7 +51,35 @@ impl UserScope {
             private: trusted,
             household_read: trusted,
             household_write: trusted && matches!(p.role, Role::Owner | Role::Member),
+            project: None,
         }
+    }
+
+    /// Scope for a turn inside `project`: adds its memory for members and leaves out
+    /// household memory unless the project includes it.
+    pub fn in_project(p: &Principal, project: &Project) -> Self {
+        let mut scope = Self::of(p);
+        if let Some(role) = project.role_of(p) {
+            scope.project = Some((project.id, role.can_write()));
+            if !project.include_household {
+                scope.household_read = false;
+                scope.household_write = false;
+            }
+        }
+        scope
+    }
+
+    /// Scope of a tool call: the speaker, inside the open project if there is one.
+    pub fn of_call(ctx: &ToolContext) -> Self {
+        match ctx.project {
+            Some(project) => Self::in_project(ctx.principal, project),
+            None => Self::of(ctx.principal),
+        }
+    }
+
+    /// The open project, if the speaker is a member.
+    pub fn project(&self) -> Option<ProjectId> {
+        self.project.map(|(id, _)| id)
     }
 
     pub fn user(&self) -> &UserId {
@@ -56,6 +90,7 @@ impl UserScope {
         match m.scope {
             Scope::Private => self.private && m.owner == self.user,
             Scope::Household => self.household_read,
+            Scope::Project(id) => self.project.is_some_and(|(p, _)| p == id),
         }
     }
 
@@ -63,6 +98,7 @@ impl UserScope {
         match scope {
             Scope::Private => self.private,
             Scope::Household => self.household_write,
+            Scope::Project(id) => self.project == Some((id, true)),
         }
     }
 }
@@ -86,6 +122,8 @@ pub trait MemoryStore: Send + Sync {
     fn forget(&self, who: &UserScope, id: u64) -> Result<bool, MemoryError>;
     /// Administrative: removes every private memory of a deleted user.
     fn purge_user(&self, user: &UserId) -> usize;
+    /// Administrative: removes every memory of a deleted project.
+    fn purge_project(&self, project: ProjectId) -> usize;
 }
 
 #[derive(Default)]
@@ -143,7 +181,13 @@ impl MemoryStore for InMemoryStore {
             })
             .filter(|(score, _)| query.is_empty() || *score > 0)
             .collect();
-        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
+        // Best match first; on a tie, project memories before personal ones, then newest.
+        let in_project = |m: &Memory| matches!(m.scope, Scope::Project(_));
+        hits.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(in_project(b.1).cmp(&in_project(a.1)))
+                .then(b.1.id.cmp(&a.1.id))
+        });
         hits.into_iter()
             .take(limit)
             .map(|(_, m)| m.clone())
@@ -170,6 +214,13 @@ impl MemoryStore for InMemoryStore {
             .retain(|m| !(m.scope == Scope::Private && &m.owner == user));
         before - inner.1.len()
     }
+
+    fn purge_project(&self, project: ProjectId) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.1.len();
+        inner.1.retain(|m| m.scope != Scope::Project(project));
+        before - inner.1.len()
+    }
 }
 
 /// `memory_remember`: lets the model save a fact for the current speaker.
@@ -184,15 +235,15 @@ impl RememberTool {
             store,
             spec: ToolSpec {
                 name: "memory_remember".into(),
-                description: "Save a short fact about the current user for later \
-                              conversations. Use scope \"household\" only for facts that \
-                              everyone in the household may know."
+                description: "Save a short fact for later conversations. Use scope \
+                              \"project\" in a project for its decisions and conventions, \
+                              \"household\" only for facts everyone in the household may know."
                     .into(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "text": {"type": "string"},
-                        "scope": {"type": "string", "enum": ["private", "household"]}
+                        "scope": {"type": "string", "enum": ["private", "household", "project"]}
                     },
                     "required": ["text"]
                 }),
@@ -212,11 +263,16 @@ impl Tool for RememberTool {
         let scope = match input["scope"].as_str() {
             None | Some("private") => Scope::Private,
             Some("household") => Scope::Household,
+            Some("project") => Scope::Project(
+                ctx.project
+                    .map(|p| p.id)
+                    .ok_or("no project is open in this conversation")?,
+            ),
             Some(other) => return Err(format!("unknown scope \"{other}\"").into()),
         };
         let m = self
             .store
-            .remember(&UserScope::of(ctx.principal), scope, text)
+            .remember(&UserScope::of_call(ctx), scope, text)
             .map_err(|e| ToolError(e.0))?;
         Ok(format!("Saved memory {}.", m.id))
     }
@@ -234,7 +290,8 @@ impl RecallTool {
             store,
             spec: ToolSpec {
                 name: "memory_recall".into(),
-                description: "Search saved facts about the current user and household.".into(),
+                description:
+                    "Search saved facts about the current user, household and open project.".into(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {"query": {"type": "string"}},
@@ -253,7 +310,7 @@ impl Tool for RecallTool {
 
     fn call(&self, ctx: &ToolContext, input: Value) -> Result<String, ToolError> {
         let query = input["query"].as_str().unwrap_or_default();
-        let hits = self.store.recall(&UserScope::of(ctx.principal), query, 10);
+        let hits = self.store.recall(&UserScope::of_call(ctx), query, 10);
         if hits.is_empty() {
             return Ok("No matching memories.".into());
         }

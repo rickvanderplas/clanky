@@ -20,6 +20,8 @@ use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
+use crate::project::ProjectId;
+use crate::project::{InMemoryProjects, ProjectService};
 use crate::provider::anthropic::AnthropicConfig;
 use crate::provider::claude_cli::ClaudeCliConfig;
 use crate::provider::openai::{OpenAiConfig, DEFAULT_BASE_URL};
@@ -27,23 +29,83 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::tool::ToolRegistry;
-use clanky_core::chat::{Brain, BrainRequest, ChatService, Reply, ReplyStream};
+use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Channels that run on this machine; a message without a speaker there is the local user.
 pub const LOCAL_CHANNELS: &[&str] = &["desktop"];
 
-/// Answers chat messages with the agent.
+/// Answers chat messages with the agent. `/project` picks the project a conversation
+/// runs in until the project UI exists.
 pub struct AgentBrain {
     agent: Arc<Agent>,
+    projects: Option<Arc<ProjectService>>,
+    /// Open project per (conversation, user).
+    open: Mutex<HashMap<(String, UserId), ProjectId>>,
 }
 
 impl AgentBrain {
     pub fn new(agent: Arc<Agent>) -> Self {
-        Self { agent }
+        Self {
+            agent,
+            projects: None,
+            open: Mutex::default(),
+        }
+    }
+
+    pub fn with_projects(mut self, projects: Arc<ProjectService>) -> Self {
+        self.projects = Some(projects);
+        self
+    }
+
+    /// Handles `/project`, `/project new <name>`, `/project off` and `/project <name>`.
+    fn project_command(&self, inbound: &Inbound, args: &str) -> String {
+        let Some(projects) = &self.projects else {
+            return "Projects are not available here.".into();
+        };
+        let who = self
+            .agent
+            .principal(&inbound.channel, inbound.speaker.as_deref());
+        let key = (inbound.conversation_id.clone(), who.user.clone());
+        let mut open = self.open.lock().unwrap();
+        let args = args.trim();
+        if let Some(name) = args.strip_prefix("new ") {
+            return match projects.create(&who, name) {
+                Ok(p) => {
+                    open.insert(key, p.id);
+                    format!("Created \"{}\". We're in it now.", p.name)
+                }
+                Err(e) => format!("Couldn't create it: {e}."),
+            };
+        }
+        if args == "off" {
+            open.remove(&key);
+            return "Left the project.".into();
+        }
+        let list = projects.list(&who, false);
+        if args.is_empty() {
+            if list.is_empty() {
+                return "No projects yet. Start one with /project new <name>.".into();
+            }
+            let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
+            let current = open
+                .get(&key)
+                .and_then(|id| list.iter().find(|p| p.id == *id))
+                .map(|p| format!(" Now in \"{}\".", p.name))
+                .unwrap_or_default();
+            return format!("Projects: {}.{current}", names.join(", "));
+        }
+        match list.iter().find(|p| p.name.eq_ignore_ascii_case(args)) {
+            Some(p) => {
+                open.insert(key, p.id);
+                format!("Now in \"{}\".", p.name)
+            }
+            None => format!("No project called \"{args}\"."),
+        }
     }
 }
 
@@ -54,7 +116,24 @@ impl Brain for AgentBrain {
         stream: &mut dyn ReplyStream,
     ) -> Result<Reply, String> {
         let inbound = request.inbound;
+        let text = inbound.text.trim();
+        if let Some(args) = text
+            .strip_prefix("/project")
+            .filter(|rest| rest.is_empty() || rest.starts_with(' '))
+        {
+            return Ok(Reply::text(self.project_command(inbound, args)));
+        }
+        let who = self
+            .agent
+            .principal(&inbound.channel, inbound.speaker.as_deref());
+        let project = self
+            .open
+            .lock()
+            .unwrap()
+            .get(&(inbound.conversation_id.clone(), who.user))
+            .copied();
         let turn = Turn {
+            project,
             conversation_id: &inbound.conversation_id,
             channel: &inbound.channel,
             speaker: inbound.speaker.as_deref(),
@@ -275,14 +354,24 @@ impl Module for AgentModule {
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
             .register(ctx.id, RecallTool::new(memory.clone()))?;
+        let projects = Arc::new(ProjectService::new(
+            Arc::new(InMemoryProjects::new()),
+            memory.clone(),
+        ));
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
         let settings = ctx.settings.clone();
-        let (tools, dir, mem) = (self.tools.clone(), directory.clone(), memory.clone());
+        let (tools, dir, mem, projs) = (
+            self.tools.clone(),
+            directory.clone(),
+            memory.clone(),
+            projects.clone(),
+        );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
             Ok(provider) => {
                 let mut agent = Agent::new(provider, tools.clone(), dir.clone(), mem.clone())
+                    .with_projects(projs.clone())
                     .with_status(Arc::new(StatusAdapter(status.clone())))
                     .with_config(AgentConfig {
                         persona: non_empty(settings.get("persona", String::new()))
@@ -292,7 +381,9 @@ impl Module for AgentModule {
                 if let Some(local) = local_provider(&settings) {
                     agent = agent.with_local_provider(local);
                 }
-                chat.set_brain(Arc::new(AgentBrain::new(Arc::new(agent))));
+                chat.set_brain(Arc::new(
+                    AgentBrain::new(Arc::new(agent)).with_projects(projs.clone()),
+                ));
             }
             Err(why) => chat.set_brain(Arc::new(SetupBrain(why))),
         };
@@ -302,6 +393,7 @@ impl Module for AgentModule {
 
         ctx.provide(self.tools.clone())?;
         ctx.provide(directory)?;
+        ctx.provide(projects)?;
         ctx.provide(Arc::new(memory))
     }
 
@@ -361,5 +453,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         assert_eq!(found, Some(file.to_string_lossy().into_owned()));
         assert_eq!(find_program("clanky-test-no-such-program"), None);
+    }
+
+    struct Sink;
+
+    impl ReplyStream for Sink {
+        fn delta(&mut self, _: &str) {}
+    }
+
+    #[test]
+    fn project_command_creates_switches_and_scopes_turns() {
+        use crate::memory::InMemoryStore;
+        use crate::provider::{MockProvider, ModelResponse};
+        let directory = Arc::new(Directory::with_owner(
+            User {
+                id: UserId::new("owner"),
+                display_name: "Sam".into(),
+                role: Role::Owner,
+                local_only: false,
+            },
+            LOCAL_CHANNELS,
+        ));
+        let memory: Arc<dyn MemoryStore> = Arc::new(InMemoryStore::new());
+        let projects = Arc::new(ProjectService::new(
+            Arc::new(InMemoryProjects::new()),
+            memory.clone(),
+        ));
+        let provider = Arc::new(MockProvider::new([ModelResponse {
+            text: "Hi.".into(),
+            ..ModelResponse::default()
+        }]));
+        let agent = Agent::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            directory,
+            memory,
+        )
+        .with_projects(projects.clone());
+        let brain = AgentBrain::new(Arc::new(agent)).with_projects(projects);
+        let say = |text: &str| {
+            let inbound = Inbound {
+                conversation_id: "c1".into(),
+                channel: "desktop".into(),
+                speaker: None,
+                text: text.into(),
+            };
+            let request = BrainRequest {
+                inbound: &inbound,
+                history: &[],
+            };
+            brain.reply(request, &mut Sink).unwrap().text
+        };
+
+        assert!(say("/project").starts_with("No projects yet"));
+        assert_eq!(
+            say("/project new Clanky"),
+            "Created \"Clanky\". We're in it now."
+        );
+        assert_eq!(say("/project"), "Projects: Clanky. Now in \"Clanky\".");
+        assert_eq!(say("hello"), "Hi.");
+        assert!(provider.requests()[0].system.contains("project \"Clanky\""));
+        assert_eq!(say("/project off"), "Left the project.");
+        assert_eq!(say("/project clanky"), "Now in \"Clanky\".");
+        assert_eq!(say("/project Nope"), "No project called \"Nope\".");
     }
 }

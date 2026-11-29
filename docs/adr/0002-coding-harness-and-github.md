@@ -123,7 +123,7 @@ A regular module (`id: "dev"`) on top of `clanky-agent`:
 
 ### Chat/IDE workspace
 
-A second window (or a mode of the main window), separate from the avatar overlay. Proposed direction: **review-first**. The agent writes the code; the person steers, reviews and approves.
+A second window (or a mode of the main window), separate from the avatar overlay. Decided: **review-first cockpit**, not a full IDE and not chat-only. The agent writes the code; the person steers, reviews and approves.
 
 ```
 ┌ projects / tasks ┬──────────── editor / diff ────────────┬── chat ──┐

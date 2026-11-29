@@ -26,7 +26,7 @@ pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
 pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
-pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
+pub use memory::{InMemoryStore, Memory, MemoryStore, Origin, Scope, UserScope};
 pub use message::{Message, ToolCall};
 pub use module::AgentModule;
 pub use policy::{Decision, Policy};

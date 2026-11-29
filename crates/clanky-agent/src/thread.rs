@@ -118,6 +118,8 @@ pub struct Decision {
     pub question: String,
     pub options: Vec<DecisionOption>,
     pub recommended: usize,
+    /// Why the recommended option; may be empty.
+    pub reason: String,
     pub answer: Option<usize>,
 }
 
@@ -467,6 +469,7 @@ impl ThreadManager {
         question: &str,
         options: Vec<DecisionOption>,
         recommended: usize,
+        reason: &str,
     ) -> Result<Decision, ThreadError> {
         if question.trim().is_empty() || !(2..=4).contains(&options.len()) {
             return Err(ThreadError::Invalid(
@@ -491,6 +494,7 @@ impl ThreadManager {
             question: question.trim().to_string(),
             options,
             recommended,
+            reason: reason.trim().to_string(),
             answer: None,
         };
         st.decisions.push(decision.clone());
@@ -797,7 +801,8 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
                                 "required": ["label", "consequence"]
                             }
                         },
-                        "recommended": {"type": "integer"}
+                        "recommended": {"type": "integer"},
+                        "reason": {"type": "string", "description": "Why you recommend it"}
                     },
                     "required": ["question", "options", "recommended"]
                 }),
@@ -824,6 +829,7 @@ impl Tool for ThreadTool {
                     input["question"].as_str().unwrap_or_default(),
                     options,
                     recommended,
+                    input["reason"].as_str().unwrap_or_default(),
                 )
                 .map_err(fail)?;
             return Ok("Asked. The person's answer arrives as a message.".into());
@@ -945,6 +951,7 @@ mod tests {
                         },
                     ],
                     0,
+                    "It matches the brand.",
                 )
                 .map_err(|e| e.to_string())?;
             }

@@ -140,6 +140,26 @@ A second window (or a mode of the main window), separate from the avatar overlay
 - **Hand-off**: "open in my editor" for anything beyond quick edits, so the workspace never has to replace VS Code or Zed.
 - The frontend stays thin (ADR 0001 rule): it renders; files, PTYs, LSP and agents live in Rust.
 
+### Run summary (review without reading code)
+
+The review opens on a summary; the diff is a secondary tab. Fields: **What changed** (one paragraph), **Why** (linked to the user's request), **Impact** (files touched, public API or signature changes, callers that need updates), **Risk** (Low / Medium / High, one line, "watch for" items), **Tests** (not run / running / passed / failed, live), **Not done** (explicit out of scope), plus follow-up actions ("Ask the agent to fix X").
+
+The agent's own account is never trusted on its own. Clanky builds the summary in three steps after the run:
+
+1. **Facts, computed by Clanky** from the worktree, independent of any model:
+   - Diff stats per file (`git diff --numstat` against the task's base).
+   - Public signature changes: changed files parsed with tree-sitter; added, removed or changed public items (`pub fn`, exported functions, types) are listed.
+   - Callers at risk: each changed public symbol is searched in files the run did not touch; hits become "watch for" items.
+   - Tests: Clanky runs the project's test command itself in the worktree and streams the result into the summary. A test claim by the agent counts only as a claim.
+2. **Narrative, structured**: a separate summary call through Clanky's own `ModelProvider` fills a fixed JSON schema (what changed, why, not done, risk line, follow-ups). Input: the user's request, the facts from step 1, the diff and the coding agent's final message (marked as the agent's claim).
+3. **Cross-check** before showing it:
+   - Every file and symbol named in the summary must appear in the computed facts; anything else is dropped and flagged.
+   - Impact lists come from the facts, not from the model.
+   - Risk floor rules: failed or not-run tests, a public API change or callers at risk mean at least Medium; changes to build, CI, dependencies or security-relevant code mean at least Medium; the model may raise risk, never lower it below the floor.
+   - Disagreement between the agent's claim and the facts (for example "all tests pass" vs. a failing run) is shown at the top of the summary.
+
+Accept / Reject / Undo act on the worktree (commit or open a PR, discard, roll back to a checkpoint).
+
 ## Plan
 
 1. `CodingBackend` trait, ACP client in `clanky-agent`, `code_task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
@@ -147,7 +167,7 @@ A second window (or a mode of the main window), separate from the avatar overlay
 3. PR flow: coding task ends in a branch push and PR (confirmed), CI status polling, follow-up fix turn.
 4. Claude Code backend via `claude -p` (stream-json + permission-prompt tool), then goose; per-user backend preference.
 5. Headless service: webhooks, device-flow user tokens for linked users.
-6. `dev` module workspace: task list, diff review (CodeMirror 6 merge view), terminal (xterm.js + Rust PTY).
+6. `dev` module workspace: task list, run summary with fact checks, diff review (CodeMirror 6 merge view), terminal (xterm.js + Rust PTY).
 7. Editor with file tree, checkpoints and rollback, ACP server for external editors, LSP bridge.
 
 ## Consequences

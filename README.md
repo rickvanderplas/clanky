@@ -75,4 +75,5 @@ Write a Rust type that implements `Module`, register it in `build_kernel` and, i
 
 - [Modules](docs/MODULES.md): how features plug into the kernel
 - [Sprite manifest](docs/SPRITES-MANIFEST.md): animation format the app loads
+- [Brand](docs/BRAND.md): colors, type and tone for anything Clanky shows
 - [Status overlay](docs/overlay/PLAN.md): plan, principles and statuses for the desktop overlay

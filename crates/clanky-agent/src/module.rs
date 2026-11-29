@@ -30,6 +30,7 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::sqlite::SqliteStore;
+use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner};
 use crate::tool::ToolRegistry;
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
@@ -46,6 +47,7 @@ pub const LOCAL_CHANNELS: &[&str] = &["desktop"];
 pub struct AgentBrain {
     agent: Arc<Agent>,
     projects: Option<Arc<ProjectService>>,
+    threads: Option<Arc<ThreadManager>>,
     /// Open project per (conversation, user).
     open: Mutex<HashMap<(String, UserId), ProjectId>>,
 }
@@ -55,12 +57,19 @@ impl AgentBrain {
         Self {
             agent,
             projects: None,
+            threads: None,
             open: Mutex::default(),
         }
     }
 
     pub fn with_projects(mut self, projects: Arc<ProjectService>) -> Self {
         self.projects = Some(projects);
+        self
+    }
+
+    /// Lets Clanky orchestrate threads in project chats and see their updates.
+    pub fn with_threads(mut self, threads: Arc<ThreadManager>) -> Self {
+        self.threads = Some(threads);
         self
     }
 
@@ -134,8 +143,27 @@ impl Brain for AgentBrain {
             .unwrap()
             .get(&(inbound.conversation_id.clone(), who.user))
             .copied();
+        // Thread updates since the last message in this project, for the orchestrator.
+        let updates = match (&self.threads, project) {
+            (Some(threads), Some(p)) => {
+                let lines: Vec<String> = threads
+                    .take_updates(p)
+                    .into_iter()
+                    .map(|u| format!("- thread {}: {}", u.thread, u.text))
+                    .collect();
+                (!lines.is_empty()).then(|| {
+                    format!(
+                        "Thread updates since the last message:\n{}",
+                        lines.join("\n")
+                    )
+                })
+            }
+            _ => None,
+        };
         let turn = Turn {
             project,
+            thread: None,
+            context: updates.as_deref(),
             conversation_id: &inbound.conversation_id,
             channel: &inbound.channel,
             speaker: inbound.speaker.as_deref(),
@@ -144,6 +172,40 @@ impl Brain for AgentBrain {
         self.agent
             .run_turn(turn, &mut |t| stream.delta(t))
             .map(|outcome| Reply::text(outcome.text))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Runs thread steps with Clanky's own agent loop, as the person who started the thread.
+pub struct ClankyRunner {
+    agent: Arc<Agent>,
+}
+
+impl ClankyRunner {
+    pub fn new(agent: Arc<Agent>) -> Self {
+        Self { agent }
+    }
+}
+
+impl ThreadRunner for ClankyRunner {
+    fn run(&self, thread: &Thread, input: &str) -> Result<String, String> {
+        let conversation = format!("thread-{}", thread.id);
+        let turn = Turn {
+            conversation_id: &conversation,
+            channel: "thread",
+            speaker: None,
+            text: input,
+            project: Some(thread.project),
+            thread: Some(thread.id),
+            context: Some(&format!(
+                "You are working in the thread \"{}\". Do the work and end with a short \
+                 result. Use thread_ask when the person must decide.",
+                thread.title
+            )),
+        };
+        self.agent
+            .run_turn_as(&thread.started_by, turn, &mut |_| {})
+            .map(|o| o.text)
             .map_err(|e| e.to_string())
     }
 }
@@ -401,30 +463,55 @@ impl Module for AgentModule {
             self.tools.register(ctx.id, tool)?;
         }
 
+        let threads = ThreadManager::new(
+            projects.clone(),
+            Limits {
+                per_project: ctx.settings.get("threads_per_project", 3),
+                total: ctx.settings.get("threads_total", 4),
+            },
+        );
+        for tool in thread::tools(threads.clone()) {
+            self.tools.register(ctx.id, tool)?;
+        }
+
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
+        {
+            // Tell the person when a thread finishes, fails or needs them.
+            let chat = chat.clone();
+            threads.on_update(move |u| chat.say(Reply::text(u.text.clone())));
+        }
         let settings = ctx.settings.clone();
-        let (tools, dir, mem, projs) = (
+        let (tools, dir, mem, projs, thr) = (
             self.tools.clone(),
             directory.clone(),
             memory.clone(),
             projects.clone(),
+            threads.clone(),
         );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
             Ok(provider) => {
-                let mut agent = Agent::new(provider, tools.clone(), dir.clone(), mem.clone())
-                    .with_projects(projs.clone())
-                    .with_status(Arc::new(StatusAdapter(status.clone())))
-                    .with_config(AgentConfig {
-                        persona: non_empty(settings.get("persona", String::new()))
-                            .unwrap_or_else(|| PERSONA.to_string()),
-                        ..AgentConfig::default()
-                    });
-                if let Some(local) = local_provider(&settings) {
-                    agent = agent.with_local_provider(local);
-                }
+                let make = || {
+                    let mut agent =
+                        Agent::new(provider.clone(), tools.clone(), dir.clone(), mem.clone())
+                            .with_projects(projs.clone())
+                            .with_config(AgentConfig {
+                                persona: non_empty(settings.get("persona", String::new()))
+                                    .unwrap_or_else(|| PERSONA.to_string()),
+                                ..AgentConfig::default()
+                            });
+                    if let Some(local) = local_provider(&settings) {
+                        agent = agent.with_local_provider(local);
+                    }
+                    agent
+                };
+                // Threads run in the background and leave the avatar's status alone.
+                thr.set_runner("clanky", Arc::new(ClankyRunner::new(Arc::new(make()))));
+                let agent = make().with_status(Arc::new(StatusAdapter(status.clone())));
                 chat.set_brain(Arc::new(
-                    AgentBrain::new(Arc::new(agent)).with_projects(projs.clone()),
+                    AgentBrain::new(Arc::new(agent))
+                        .with_projects(projs.clone())
+                        .with_threads(thr.clone()),
                 ));
             }
             Err(why) => chat.set_brain(Arc::new(SetupBrain(why))),
@@ -437,6 +524,7 @@ impl Module for AgentModule {
         ctx.provide(directory)?;
         ctx.provide(projects)?;
         ctx.provide(artifacts)?;
+        ctx.provide(threads)?;
         ctx.provide(Arc::new(memory))
     }
 

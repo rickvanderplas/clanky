@@ -160,6 +160,8 @@ pub trait ThreadStore: Send + Sync {
     fn add_chat_line(&self, project: ProjectId, line: &Value);
     /// A project chat's lines, oldest first.
     fn chat_lines(&self, project: ProjectId) -> Vec<Value>;
+    /// Removes a deleted project's threads, their messages and decisions, and its chat.
+    fn remove_project(&self, project: ProjectId);
 }
 
 /// How many threads work at once.
@@ -567,6 +569,34 @@ impl ThreadManager {
         st.decisions.push(decision.clone());
         self.flush(&mut st);
         Ok(decision)
+    }
+
+    /// Forgets a project's threads, decisions and chat, when the project is deleted.
+    /// A step that is running finishes, but its result is dropped.
+    pub fn remove_project(&self, project: ProjectId) {
+        {
+            let mut st = self.state.lock().unwrap();
+            let gone: Vec<ThreadId> = st
+                .threads
+                .iter()
+                .filter(|t| t.project == project)
+                .map(|t| t.id)
+                .collect();
+            st.threads.retain(|t| t.project != project);
+            st.messages.retain(|m| !gone.contains(&m.thread));
+            st.decisions.retain(|d| d.project != project);
+            st.unseen.retain(|u| u.project != project);
+            for id in &gone {
+                st.inbox.remove(id);
+                st.saved_threads.remove(id);
+            }
+            st.saved_messages = st.messages.len();
+            st.saved_decisions.retain(|_, d| d.project != project);
+        }
+        if let Some(store) = &self.store {
+            store.remove_project(project);
+        }
+        self.schedule();
     }
 
     /// After a restart nothing runs: working threads become stopped and can be resumed
@@ -1214,5 +1244,43 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(again.open_decisions(&p("o"), project).len(), 1);
         *hold.lock().unwrap() = false;
+    }
+
+    #[test]
+    fn deleting_a_project_removes_its_threads_for_good() {
+        let db = Arc::new(crate::sqlite::SqliteStore::in_memory().unwrap());
+        let projects = Arc::new(ProjectService::new(db.clone(), db.clone()));
+        let gone = projects.create(&p("o"), "Old").unwrap().id;
+        let kept = projects.create(&p("o"), "Kept").unwrap().id;
+        let m = ThreadManager::with_store(projects.clone(), Limits::default(), db.clone());
+        m.set_runner(
+            "clanky",
+            Arc::new(Echo {
+                hold: Arc::new(Mutex::new(false)),
+                ask: Some(m.clone()),
+            }),
+        );
+        let a = m
+            .spawn(&p("o"), gone, "Colour", "ask me", Runner::Clanky)
+            .unwrap();
+        wait(&m, a.id, ThreadState::Blocked);
+        let b = m
+            .spawn(&p("o"), kept, "Notes", "write notes", Runner::Clanky)
+            .unwrap();
+        wait(&m, b.id, ThreadState::Done);
+
+        projects.delete(&p("o"), gone).unwrap();
+        m.remove_project(gone);
+        assert!(m.list(&p("o"), gone).is_empty());
+        assert!(m.open_decisions(&p("o"), gone).is_empty());
+
+        // Nothing of it stays in the database.
+        let (threads, messages, decisions) = db.load_threads();
+        assert!(threads.iter().all(|t| t.project == kept));
+        assert!(messages.iter().all(|m| m.thread == b.id));
+        assert!(decisions.is_empty());
+        assert!(db.chat_lines(gone).is_empty());
+        let again = ThreadManager::with_store(projects, Limits::default(), db);
+        assert_eq!(again.list(&p("o"), kept).len(), 1);
     }
 }

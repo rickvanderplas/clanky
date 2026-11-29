@@ -360,6 +360,86 @@ pub fn code_add_repo(state: State<AppState>, path: String) -> Result<String, Str
     Ok(project.id.0.to_string())
 }
 
+fn project_id(text: &str) -> Result<ProjectId, String> {
+    text.parse()
+        .map(ProjectId)
+        .map_err(|_| "unknown project".into())
+}
+
+/// Links `path` as the project's repository, in place of the one it had; an empty path
+/// unlinks it. The repository itself is never touched.
+#[tauri::command]
+pub fn code_set_repo(state: State<AppState>, project: String, path: String) -> Result<(), String> {
+    let who = desktop_principal(&state)?;
+    let projects = service::<ProjectService>(&state)?;
+    let id = project_id(&project)?;
+    let path = std::path::PathBuf::from(path.trim());
+    if !path.as_os_str().is_empty() && !path.join(".git").exists() {
+        return Err(format!("{} is not a git repository", path.display()));
+    }
+    let current = projects.get(&who, id).map_err(|e| e.to_string())?;
+    if let Some(index) = current
+        .sources
+        .iter()
+        .position(|s| matches!(s, Source::Repo { .. }))
+    {
+        projects
+            .remove_source(&who, id, index)
+            .map_err(|e| e.to_string())?;
+    }
+    if !path.as_os_str().is_empty() {
+        projects
+            .add_source(&who, id, Source::Repo { path, remote: None })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Renames a project from the workspace.
+#[tauri::command]
+pub fn code_rename_project(
+    state: State<AppState>,
+    project: String,
+    name: String,
+) -> Result<(), String> {
+    let who = desktop_principal(&state)?;
+    service::<ProjectService>(&state)?
+        .update(
+            &who,
+            project_id(&project)?,
+            clanky_agent::ProjectUpdate {
+                name: Some(name),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Deletes a project from the workspace: its coding tasks are cancelled first. The
+/// repository and its worktrees on disk stay.
+#[tauri::command]
+pub fn code_delete_project(state: State<AppState>, project: String) -> Result<(), String> {
+    let who = desktop_principal(&state)?;
+    let id = project_id(&project)?;
+    // Check the right before cancelling anything.
+    let p = service::<ProjectService>(&state)?
+        .get(&who, id)
+        .map_err(|e| e.to_string())?;
+    if !p
+        .role_of(&who)
+        .is_some_and(clanky_agent::ProjectRole::can_manage)
+    {
+        return Err("only the project's owner can delete it".into());
+    }
+    if let Ok(code) = service::<CodeService>(&state) {
+        for task in code.list(&who).into_iter().filter(|t| t.project == id.0) {
+            let _ = code.cancel(&who, task.id);
+        }
+    }
+    crate::projects::delete_project(&state, &who, id)
+}
+
 #[tauri::command]
 pub fn code_start(
     state: State<AppState>,

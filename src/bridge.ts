@@ -247,6 +247,8 @@ export const api = {
   project: (id: number) => invoke<ProjectView>("project_view", { id }),
   updateProject: (id: number, change: { name?: string; instructions?: string; archived?: boolean }) =>
     invoke<void>("project_update", { id, ...change }),
+  /** Deletes a project with its memory, artifacts, threads and chat. */
+  deleteProject: (id: number) => invoke<void>("project_delete", { id }),
   addSource: (id: number, kind: "repo" | "folder" | "file", path: string) =>
     invoke<void>("project_add_source", { id, kind, path }),
   removeSource: (id: number, index: number) => invoke<void>("project_remove_source", { id, index }),
@@ -267,6 +269,11 @@ export const api = {
   codeEvents: (task: number) => invoke<TaskEvent[]>("code_events", { task }),
   codeDiff: (task: number) => invoke<string>("code_diff", { task }),
   codeAddRepo: (path: string) => invoke<string>("code_add_repo", { path }),
+  /** Links another repository to a project; an empty path unlinks it. */
+  codeSetRepo: (project: string, path: string) => invoke<void>("code_set_repo", { project, path }),
+  codeRenameProject: (project: string, name: string) => invoke<void>("code_rename_project", { project, name }),
+  /** Deletes a project, cancelling its coding tasks; repositories on disk stay. */
+  codeDeleteProject: (project: string) => invoke<void>("code_delete_project", { project }),
   codeStart: (project: string, goal: string, agent: string | null) =>
     invoke<number>("code_start", { project, goal, agent }),
   /** With `agent` set to another agent than the task's, that agent takes over. */

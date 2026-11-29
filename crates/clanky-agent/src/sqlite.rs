@@ -447,6 +447,8 @@ impl SqliteStore {
             }
             (table::PROJECTS, Op::Delete) => {
                 db.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+                // The chat is append-only and has no deletes of its own.
+                db.execute("DELETE FROM chat_lines WHERE project_id = ?1", params![id])?;
             }
             (table::ARTIFACTS, Op::Put) => {
                 let mut artifact: Artifact = match serde_json::from_value(p.clone()) {
@@ -529,9 +531,16 @@ impl SqliteStore {
                     params![id, p["project"].as_i64().unwrap_or_default(), p.to_string()],
                 )?;
             }
-            (table::THREADS | table::DECISIONS, Op::Delete) => {
-                let sql = format!("DELETE FROM {} WHERE id = ?1", c.table);
-                db.execute(&sql, params![id])?;
+            (table::THREADS, Op::Delete) => {
+                db.execute("DELETE FROM threads WHERE id = ?1", params![id])?;
+                // Messages are append-only and go with their thread.
+                db.execute(
+                    "DELETE FROM thread_messages WHERE thread_id = ?1",
+                    params![id],
+                )?;
+            }
+            (table::DECISIONS, Op::Delete) => {
+                db.execute("DELETE FROM decisions WHERE id = ?1", params![id])?;
             }
             _ => return Ok(false),
         }
@@ -1104,6 +1113,24 @@ impl ThreadStore for SqliteStore {
         {
             self.record(&db, table::CHAT_LINES, id, Op::Put, data);
         }
+    }
+
+    fn remove_project(&self, project: ProjectId) {
+        let db = self.db.lock().unwrap();
+        let p = project.0 as i64;
+        let _ = db.execute(
+            "DELETE FROM thread_messages WHERE thread_id IN \
+             (SELECT id FROM threads WHERE project_id = ?1)",
+            params![p],
+        );
+        self.delete_where(
+            &db,
+            table::DECISIONS,
+            "decisions WHERE thread_id IN (SELECT id FROM threads WHERE project_id = ?1)",
+            &p,
+        );
+        self.delete_where(&db, table::THREADS, "threads WHERE project_id = ?1", &p);
+        let _ = db.execute("DELETE FROM chat_lines WHERE project_id = ?1", params![p]);
     }
 
     fn chat_lines(&self, project: ProjectId) -> Vec<Value> {

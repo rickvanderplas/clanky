@@ -364,6 +364,28 @@ pub fn project_update(
         .map_err(|e| e.to_string())
 }
 
+/// Deletes a project with its memory, artifacts, threads and chat. Linked repositories
+/// and folders stay where they are. Only the project's owner may do this.
+pub fn delete_project(
+    state: &State<AppState>,
+    who: &Principal,
+    id: ProjectId,
+) -> Result<(), String> {
+    service::<ProjectService>(state)?
+        .delete(who, id)
+        .map_err(|e| e.to_string())?;
+    if let Ok(threads) = service::<ThreadManager>(state) {
+        threads.remove_project(id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn project_delete(state: State<AppState>, id: u64) -> Result<(), String> {
+    let who = me(&state)?;
+    delete_project(&state, &who, ProjectId(id))
+}
+
 /// `kind` is "repo", "folder" or "file".
 #[tauri::command]
 pub fn project_add_source(

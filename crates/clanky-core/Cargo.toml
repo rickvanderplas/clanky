@@ -4,6 +4,7 @@ description = "UI-independent core of Clanky: module kernel, events, services, s
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

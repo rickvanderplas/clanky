@@ -77,3 +77,9 @@ Write a Rust type that implements `Module`, register it in `build_kernel` and, i
 - [Sprite manifest](docs/SPRITES-MANIFEST.md): animation format the app loads
 - [Brand](docs/BRAND.md): colors, type and tone for anything Clanky shows
 - [Status overlay](docs/overlay/PLAN.md): plan, principles and statuses for the desktop overlay
+
+## License
+
+The code is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+The Clanky name, character, sprites, icons, other artwork and brand guidelines are not covered by that license: all rights reserved. See [LICENSE-ASSETS.md](LICENSE-ASSETS.md).

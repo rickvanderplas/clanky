@@ -30,8 +30,8 @@ pub use message::{Message, ToolCall};
 pub use module::AgentModule;
 pub use policy::{Decision, Policy};
 pub use project::{
-    InMemoryProjects, Project, ProjectError, ProjectId, ProjectRole, ProjectService, ProjectUpdate,
-    Source,
+    InMemoryProjects, Project, ProjectContext, ProjectError, ProjectId, ProjectRole,
+    ProjectService, ProjectUpdate, Source,
 };
 pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 pub use sqlite::SqliteStore;

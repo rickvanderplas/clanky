@@ -43,11 +43,11 @@ Every Clanky surface (chat bubble, settings window) is the same glass:
 
 | Layer | Value |
 |---|---|
-| Tint | `rgba(46, 40, 37, 0.9)` for the bubble (the overlay can't blur the desktop); `rgba(40, 34, 31, 0.84)` plus a copper radial `rgba(198, 123, 75, 0.22)` at the bottom-right for full windows, on top of the OS blur (acrylic on Windows, vibrancy on macOS) |
+| Tint | `rgba(46, 40, 37, 0.8)` for the bubble (the overlay can't blur the desktop), with a soft text shadow `0 1px 2px rgba(10, 8, 7, 0.45)` so text stays crisp. Full windows are liquid glass: the OS blur (acrylic with tint `rgba(40, 34, 31, 0.47)` on Windows, HUD vibrancy on macOS), then `rgba(40, 34, 31, 0.5)` plus a copper radial `rgba(198, 123, 75, 0.2)` at the bottom-right, and the same text shadow at 0.35 |
 | Blur | `backdrop-filter: blur(18px) saturate(170%)` (22px for windows) |
 | Rim | `1px solid rgba(214, 140, 96, 0.6)` |
-| Top highlight | `inset 0 1px 0 rgba(255, 255, 255, 0.3)` |
-| Bottom edge | `inset 0 -1px 0 rgba(255, 255, 255, 0.07)` |
+| Top highlight | `inset 0 1px 0 rgba(255, 255, 255, 0.38)` plus a faint inner line `inset 0 0 0 1px rgba(255, 255, 255, 0.05)` (`--glass-edge`) |
+| Bottom edge | `inset 0 -1px 0 rgba(255, 255, 255, 0.08)` |
 | Sheen | soft white radial at the top-left (about 15%), copper radial `rgba(198, 123, 75, 0.3)` at the bottom-right |
 | Shadow | `0 18px 44px rgba(8, 10, 14, 0.5)` |
 | Inner well | `rgba(18, 14, 12, 0.42)` with a 1–2px inset shadow |
@@ -55,7 +55,7 @@ Every Clanky surface (chat bubble, settings window) is the same glass:
 Rules:
 
 - When the system asks for reduced transparency (`prefers-reduced-transparency`), drop the blur and use solid `anthracite`.
-- Keep the tint at 0.8 or above so text stays readable over bright wallpapers and busy windows. The desktop should read as a soft, warm blur, never as recognisable shapes or colours.
+- Liquid glass: the desktop shows through as colour and soft, blurred shapes, never as readable text. Over the OS blur, keep the page tint between 0.45 and 0.6; without a blur (the bubble), keep it at 0.75 or above. Text on glass always gets the soft text shadow.
 - Only one layer of glass. Don't put glass on glass.
 
 ## Typography

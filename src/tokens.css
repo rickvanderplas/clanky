@@ -12,6 +12,14 @@
   --muted: #c2b3a6;
   --placeholder: #a89888;
   --hover: #463a33;
+  /*
+   * Liquid glass over the OS blur (acrylic on Windows, vibrancy on macOS): a light
+   * anthracite tint so the desktop shows through as colour and soft shapes, a warm copper
+   * glow at the bottom right, and a bright top edge. See docs/BRAND.md.
+   */
+  --glass-tint: rgba(40, 34, 31, 0.5);
+  --glass-copper: rgba(198, 123, 75, 0.2);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 0 0 1px rgba(255, 255, 255, 0.05), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
   font-family: "Schibsted Grotesk", system-ui, sans-serif;
   color-scheme: dark;
 }

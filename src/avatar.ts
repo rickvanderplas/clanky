@@ -11,6 +11,8 @@ export class Avatar {
   private canvas = document.createElement("canvas");
   private ctx: CanvasRenderingContext2D;
   private images = new Map<string, Promise<HTMLImageElement>>();
+  /** The view being loaded; `view` and `image` change together once it is ready. */
+  private pending: AvatarView | undefined;
   private view: AvatarView | undefined;
   private image: HTMLImageElement | undefined;
   private startedAt = 0;
@@ -36,9 +38,13 @@ export class Avatar {
   }
 
   async show(view: AvatarView): Promise<void> {
+    this.pending = view;
+    const image = view.sprite ? await this.load(view.sprite.src).catch(() => undefined) : undefined;
+    if (this.pending !== view) return; // a newer view arrived while loading
+    // Switch view and image together: drawing one view's frames from another view's
+    // sheet reads past the end of a shorter sheet and draws nothing.
     this.view = view;
-    this.image = view.sprite ? await this.load(view.sprite.src).catch(() => undefined) : undefined;
-    if (this.view !== view) return; // a newer view arrived while loading
+    this.image = image;
     if (view.sprite) {
       this.canvas.width = view.sprite.frameWidth;
       this.canvas.height = view.sprite.frameHeight;

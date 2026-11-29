@@ -104,6 +104,20 @@ fn local_provider(settings: &Settings) -> Option<Arc<dyn ModelProvider>> {
 /// Keychain name of the Claude API key.
 pub const ANTHROPIC_KEY: &str = "anthropic-api-key";
 
+/// A command for a background process. On Windows it gets no console window: without this,
+/// every check of Claude Code flashes a terminal on screen.
+pub fn background_command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 /// True if `program` is an existing path or can be found on `PATH`.
 pub fn on_path(program: &str) -> bool {
     find_in_path(program).is_some()

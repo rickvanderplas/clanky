@@ -4,7 +4,7 @@
 //! settings files. Claude Code keeps its own login: Clanky only checks its status and can
 //! open the official `claude auth login` in a terminal.
 
-use crate::module::{find_program, main_provider, on_path, ANTHROPIC_KEY};
+use crate::module::{background_command, find_program, main_provider, on_path, ANTHROPIC_KEY};
 use crate::provider::anthropic::DEFAULT_MODEL;
 use crate::provider::openai::DEFAULT_BASE_URL;
 use crate::provider::ModelProvider;
@@ -248,7 +248,7 @@ fn env_key() -> Option<String> {
 }
 
 fn cli_logged_in(program: &str) -> Option<bool> {
-    let out = Command::new(program)
+    let out = background_command(program)
         .args(["auth", "status", "--json"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())

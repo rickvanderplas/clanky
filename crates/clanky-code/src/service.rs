@@ -43,6 +43,8 @@ pub struct TaskInfo {
     pub id: TaskId,
     pub goal: String,
     pub backend: String,
+    /// Serialized as a string: random 63-bit project ids do not fit a JavaScript number.
+    #[serde(serialize_with = "as_string")]
     pub project: u64,
     pub project_name: String,
     pub state: TaskState,
@@ -51,6 +53,10 @@ pub struct TaskInfo {
     pub session: Option<String>,
     /// For an active task: the permission requests waiting for an answer.
     pub waiting: Vec<PermissionRequest>,
+}
+
+fn as_string<S: serde::Serializer>(v: &u64, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(v)
 }
 
 #[derive(Debug, Clone, Serialize)]

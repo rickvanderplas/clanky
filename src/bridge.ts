@@ -175,7 +175,8 @@ export interface TaskInfo {
   id: number;
   goal: string;
   backend: string;
-  project: number;
+  /** Project ids are strings: they do not fit a JavaScript number. */
+  project: string;
   project_name: string;
   state: TaskState;
   branch: string | null;
@@ -185,7 +186,7 @@ export interface TaskInfo {
 }
 
 export interface CodeOverview {
-  projects: { id: number; name: string; repo: string | null }[];
+  projects: { id: string; name: string; repo: string | null }[];
   tasks: TaskInfo[];
   agents: { id: string; name: string; available: boolean }[];
 }
@@ -263,8 +264,8 @@ export const api = {
   codeOverview: () => invoke<CodeOverview>("code_overview"),
   codeEvents: (task: number) => invoke<TaskEvent[]>("code_events", { task }),
   codeDiff: (task: number) => invoke<string>("code_diff", { task }),
-  codeAddRepo: (path: string) => invoke<number>("code_add_repo", { path }),
-  codeStart: (project: number, goal: string, agent: string | null) =>
+  codeAddRepo: (path: string) => invoke<string>("code_add_repo", { path }),
+  codeStart: (project: string, goal: string, agent: string | null) =>
     invoke<number>("code_start", { project, goal, agent }),
   /** With `agent` set to another agent than the task's, that agent takes over. */
   codeSend: (task: number, text: string, agent: string | null) => invoke<void>("code_send", { task, text, agent }),

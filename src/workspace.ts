@@ -142,7 +142,7 @@ function baseName(path: string): string {
 
 interface Page {
   overview: CodeOverview;
-  project: number | null;
+  project: string | null;
   task: number | null;
   view: string; // "summary" or a file path
   console: "terminal" | "log";
@@ -229,7 +229,7 @@ function renderTitle(): void {
 function renderNav(): void {
   const select = $<HTMLSelectElement>("#project");
   select.replaceChildren(
-    ...page.overview.projects.map((p) => el("option", { value: String(p.id), selected: p.id === page.project }, p.repo ? p.name : `${p.name} (no repository)`)),
+    ...page.overview.projects.map((p) => el("option", { value: p.id, selected: p.id === page.project }, p.repo ? p.name : `${p.name} (no repository)`)),
     el("option", { value: "add", selected: page.project === null }, "Add a repository"),
   );
   $(".add-repo").hidden = page.project !== null;
@@ -713,7 +713,7 @@ async function boot(): Promise<void> {
 
   $<HTMLSelectElement>("#project").addEventListener("change", (e) => {
     const value = (e.target as HTMLSelectElement).value;
-    page.project = value === "add" ? null : Number(value);
+    page.project = value === "add" ? null : value;
     void selectTask(null);
   });
   const addRepo = () =>

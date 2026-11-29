@@ -268,7 +268,8 @@ fn desktop_principal(state: &State<AppState>) -> Result<Principal, String> {
 
 #[derive(Serialize)]
 pub struct CodeProject {
-    pub id: u64,
+    /// As a string: random 63-bit ids do not fit a JavaScript number.
+    pub id: String,
     pub name: String,
     pub repo: Option<String>,
 }
@@ -293,7 +294,7 @@ pub fn code_overview(state: State<AppState>) -> Result<CodeOverview, String> {
         .list(&who, false)
         .into_iter()
         .map(|p| CodeProject {
-            id: p.id.0,
+            id: p.id.0.to_string(),
             repo: ProjectContext::of(&p).repo.map(|r| r.display().to_string()),
             name: p.name,
         })
@@ -317,7 +318,7 @@ pub async fn code_diff(state: State<'_, AppState>, task: TaskId) -> Result<Strin
 
 /// Makes a project for a local repository, or returns the one that has it.
 #[tauri::command]
-pub fn code_add_repo(state: State<AppState>, path: String) -> Result<u64, String> {
+pub fn code_add_repo(state: State<AppState>, path: String) -> Result<String, String> {
     let who = desktop_principal(&state)?;
     let projects = service::<ProjectService>(&state)?;
     let path = std::path::PathBuf::from(path.trim());
@@ -329,7 +330,7 @@ pub fn code_add_repo(state: State<AppState>, path: String) -> Result<u64, String
         .into_iter()
         .find(|p| ProjectContext::of(p).repo.as_deref() == Some(path.as_path()))
     {
-        return Ok(p.id.0);
+        return Ok(p.id.0.to_string());
     }
     let name = path
         .file_name()
@@ -339,17 +340,18 @@ pub fn code_add_repo(state: State<AppState>, path: String) -> Result<u64, String
     projects
         .add_source(&who, project.id, Source::Repo { path, remote: None })
         .map_err(|e| e.to_string())?;
-    Ok(project.id.0)
+    Ok(project.id.0.to_string())
 }
 
 #[tauri::command]
 pub fn code_start(
     state: State<AppState>,
-    project: u64,
+    project: String,
     goal: String,
     agent: Option<String>,
 ) -> Result<TaskId, String> {
     let who = desktop_principal(&state)?;
+    let project = project.parse().map_err(|_| "unknown project")?;
     let project = service::<ProjectService>(&state)?
         .get(&who, ProjectId(project))
         .map_err(|e| e.to_string())?;

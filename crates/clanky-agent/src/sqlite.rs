@@ -1019,19 +1019,21 @@ mod tests {
         // Applying the same changes again changes nothing and records nothing.
         assert!(b.outbox().is_empty());
 
-        // Both edit the memory; the later edit wins on both devices.
+        // Both edit the memory in the same instant; the newest stamp wins on both
+        // devices (the device id breaks a tie).
         a.edit(&scope, memory.id, "Use fix/ for fixes").unwrap();
         b.edit(&scope_b, memory.id, "Use feat/ and fix/").unwrap();
+        let stamp_a = a.outbox().last().unwrap().change.stamp.clone();
+        let stamp_b = b.outbox().last().unwrap().change.stamp.clone();
+        let winner = if stamp_a > stamp_b {
+            "Use fix/ for fixes"
+        } else {
+            "Use feat/ and fix/"
+        };
         sync_into(&a, &b);
         sync_into(&b, &a);
-        assert_eq!(
-            a.list(&scope, Scope::Project(project.id))[0].text,
-            "Use feat/ and fix/"
-        );
-        assert_eq!(
-            b.list(&scope_b, Scope::Project(project.id))[0].text,
-            "Use feat/ and fix/"
-        );
+        assert_eq!(a.list(&scope, Scope::Project(project.id))[0].text, winner);
+        assert_eq!(b.list(&scope_b, Scope::Project(project.id))[0].text, winner);
 
         // Both add version 3: both are kept.
         arts_a.update(&owner(), art.id, "<p>3a</p>").unwrap();

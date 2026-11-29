@@ -26,7 +26,7 @@ async function boot() {
   const avatar = new Avatar();
   avatar.element.tabIndex = 0;
   avatar.element.setAttribute("role", "button");
-  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click for settings.");
+  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click for the menu.");
   stage.prepend(avatar.element);
   const bubble = new Bubble(() => void close());
   holder.append(bubble.element);
@@ -150,7 +150,7 @@ async function boot() {
 
   avatar.element.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    void api.openSettings();
+    void api.overlayMenu();
   });
   avatar.element.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {

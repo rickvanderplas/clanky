@@ -123,6 +123,7 @@ pub fn run() {
             bridge::chat_acknowledge,
             bridge::overlay_fit,
             bridge::overlay_hit_regions,
+            bridge::overlay_menu,
             bridge::prefs_get,
             bridge::prefs_set,
             bridge::settings_open,

@@ -136,6 +136,13 @@ pub fn overlay_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), Stri
     crate::overlay::fit(&window, height).map_err(|e| e.to_string())
 }
 
+/// Shows Clanky's menu (same as the tray menu) at the cursor.
+#[tauri::command]
+pub fn overlay_menu(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+    let menu = crate::tray::menu(&app).map_err(|e| e.to_string())?;
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 /// The parts of the overlay that take clicks; elsewhere clicks go to the desktop.
 #[tauri::command]
 pub fn overlay_hit_regions(regions: Vec<crate::overlay::Rect>) {

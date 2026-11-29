@@ -31,12 +31,13 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
         .get::<ChatService>()
 }
 
-pub fn create(app: &AppHandle) -> tauri::Result<()> {
+/// Clanky's menu: shown by the tray icon and when you right-click Clanky.
+pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Clanky", true, None::<&str>)?;
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &talk,
@@ -45,29 +46,37 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
-    )?;
+    )
+}
 
+/// Handles a click in Clanky's menu, wherever it was shown.
+fn on_menu(app: &AppHandle, id: &str) {
     static SAID: AtomicUsize = AtomicUsize::new(0);
+    match id {
+        "talk" => {
+            let _ = app.emit(CHAT_OPEN_EVENT, ());
+        }
+        "say" => {
+            if let Some(chat) = chat(app) {
+                chat.say(sample_line(SAID.fetch_add(1, Ordering::Relaxed)));
+            }
+        }
+        "settings" => {
+            if let Err(e) = crate::settings_window::open(app) {
+                eprintln!("[clanky] could not open settings: {e}");
+            }
+        }
+        "quit" => app.exit(0),
+        _ => {}
+    }
+}
+
+pub fn create(app: &AppHandle) -> tauri::Result<()> {
+    // One handler for the tray menu and the right-click menu on Clanky.
+    app.on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
     let mut tray = TrayIconBuilder::with_id("clanky")
         .tooltip("Clanky")
-        .menu(&menu)
-        .on_menu_event(|app, event| match event.id().as_ref() {
-            "talk" => {
-                let _ = app.emit(CHAT_OPEN_EVENT, ());
-            }
-            "say" => {
-                if let Some(chat) = chat(app) {
-                    chat.say(sample_line(SAID.fetch_add(1, Ordering::Relaxed)));
-                }
-            }
-            "settings" => {
-                if let Err(e) = crate::settings_window::open(app) {
-                    eprintln!("[clanky] could not open settings: {e}");
-                }
-            }
-            "quit" => app.exit(0),
-            _ => {}
-        });
+        .menu(&menu(app)?);
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }

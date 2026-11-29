@@ -100,6 +100,8 @@ export const api = {
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
+  /** Shows Clanky's menu (same as the tray menu) at the cursor. */
+  overlayMenu: () => invoke<void>("overlay_menu"),
   /** The parts of the overlay that take clicks, in px from the window's top-left. */
   overlayHitRegions: (regions: { x: number; y: number; width: number; height: number }[]) =>
     invoke<void>("overlay_hit_regions", { regions }),

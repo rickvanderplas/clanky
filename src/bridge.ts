@@ -79,6 +79,27 @@ export interface Preferences {
   sleep_after_mins: number;
 }
 
+export type ProviderChoice = "auto" | "claude-cli" | "anthropic" | "openai-compatible";
+
+/** Mirrors `clanky_agent::ConnectionsView`. The API key itself never reaches the UI. */
+export interface ConnectionsView {
+  provider: ProviderChoice;
+  /** Provider in use, if any. */
+  active: Exclude<ProviderChoice, "auto"> | null;
+  /** Why no provider is in use. */
+  problem: string | null;
+  claude_cli: { installed: boolean; logged_in: boolean | null };
+  anthropic: { key_saved: boolean; key_from_env: boolean; model: string };
+  local: { base_url: string; model: string };
+}
+
+export interface ConnectionsUpdate {
+  provider?: ProviderChoice;
+  anthropic_model?: string;
+  local_base_url?: string;
+  local_model?: string;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   modules: () => invoke<ModuleStatus[]>("modules_list"),
@@ -112,4 +133,12 @@ export const api = {
   activity: () => invoke<void>("presence_activity"),
   greet: () => invoke<void>("presence_greet"),
   settingsGlass: () => invoke<"native" | "solid">("settings_glass"),
+
+  connections: () => invoke<ConnectionsView>("connections_view"),
+  setConnections: (change: ConnectionsUpdate) => invoke<ConnectionsView>("connections_set", { change }),
+  /** Stored in the OS keychain; an empty key removes it. */
+  setApiKey: (key: string) => invoke<ConnectionsView>("connections_set_api_key", { key }),
+  /** Opens a terminal with the official `claude auth login`. */
+  claudeLogin: () => invoke<void>("connections_claude_login"),
+  refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
 };

@@ -2,6 +2,7 @@
 //! Each module that the UI needs gets its commands here, grouped per module.
 
 use crate::AppState;
+use clanky_agent::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 use clanky_core::avatar::{AvatarService, AvatarView};
 use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
 use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
@@ -176,4 +177,40 @@ pub fn presence_activity(state: State<AppState>) -> Result<(), String> {
 pub fn presence_greet(state: State<AppState>) -> Result<(), String> {
     service::<PresenceService>(&state)?.greet();
     Ok(())
+}
+
+// --- connections (which model Clanky's brain uses) ---
+// Async: these may run `claude auth status` or touch the keychain, which can take a moment.
+
+#[tauri::command]
+pub async fn connections_view(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
+    Ok(service::<ConnectionsService>(&state)?.view())
+}
+
+#[tauri::command]
+pub async fn connections_set(
+    state: State<'_, AppState>,
+    change: ConnectionsUpdate,
+) -> Result<ConnectionsView, String> {
+    service::<ConnectionsService>(&state)?.update(change)
+}
+
+/// Saves the Claude API key in the OS keychain; an empty key removes it.
+#[tauri::command]
+pub async fn connections_set_api_key(
+    state: State<'_, AppState>,
+    key: String,
+) -> Result<ConnectionsView, String> {
+    service::<ConnectionsService>(&state)?.set_api_key(&key)
+}
+
+/// Opens a terminal with the official `claude auth login`.
+#[tauri::command]
+pub async fn connections_claude_login(state: State<'_, AppState>) -> Result<(), String> {
+    service::<ConnectionsService>(&state)?.claude_login()
+}
+
+#[tauri::command]
+pub async fn connections_refresh(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
+    Ok(service::<ConnectionsService>(&state)?.refresh())
 }

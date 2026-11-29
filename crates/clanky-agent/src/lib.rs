@@ -9,6 +9,7 @@
 //! callback, so this crate needs no async runtime.
 
 pub mod agent;
+pub mod connections;
 pub mod identity;
 pub mod memory;
 pub mod message;
@@ -18,6 +19,7 @@ pub mod provider;
 pub mod tool;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
+pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
 pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
 pub use message::{Message, ToolCall};

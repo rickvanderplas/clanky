@@ -1,4 +1,4 @@
-//! What Clanky is doing right now. Statuses and priorities follow docs/overlay/STATUSSEN.md.
+//! What Clanky is doing right now. Statuses and priorities follow docs/overlay/STATUSES.md.
 
 use crate::{Context, EventBus, Module, ModuleError};
 use serde::{Deserialize, Serialize};

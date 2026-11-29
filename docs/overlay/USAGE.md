@@ -1,49 +1,49 @@
-# Abonnementslimieten
+# Subscription limits
 
-De overlay toont de limieten van het Claude-abonnement: het 5-uursvenster en de weeklimiet. Geen tokens en geen kosten.
+The overlay shows the limits of the Claude subscription: the 5-hour window and the weekly limit. No tokens and no cost.
 
-## Weergave
+## Display
 
-- Een dun balkje onder de robot voor het 5-uursvenster.
-- Een tweede, nog dunner balkje voor de weeklimiet.
-- Kleur: neutraal tot 70%, waarschuwend tot 90%, alarmerend daarboven.
-- Geen cijfers in beeld. Bij hover of sneltoets: beide percentages en de resettijd.
-- Is er geen actuele meting, dan wordt het balkje grijs in plaats van een oude waarde te tonen.
+- A thin bar below the robot for the 5-hour window.
+- A second, even thinner bar for the weekly limit.
+- Colour: neutral up to 70%, warning up to 90%, alarming above that.
+- No numbers on screen. On hover or hotkey: both percentages and the reset time.
+- If there is no current measurement, the bar turns grey instead of showing a stale value.
 
-## Bronnen
+## Sources
 
-De bron is nog niet gekozen; dat gebeurt in fase 0. De opties, in volgorde van voorkeur:
+The source has not been chosen yet; that happens in phase 0. The options, in order of preference:
 
-### A. Statusline-invoer van Claude Code
+### A. Claude Code statusline input
 
-*Te verifiëren: of de statusline-invoer velden voor de limieten bevat (percentage gebruikt en resettijd voor het 5-uurs- en het weekvenster), en vanaf welke versie.*
+*To verify: whether the statusline input contains fields for the limits (percentage used and reset time for the 5-hour and weekly windows), and from which version.*
 
-- Voordeel: officieel aangeleverd door Claude Code, geen inloggegevens nodig.
-- Nadeel: de statusline bestaat alleen in de CLI. Werkt de gebruiker in de desktop-app, dan komt er via deze weg niets binnen.
-- Uitwerking: een statusline-commando dat de limietvelden doorstuurt naar de listener en verder niets verandert aan een bestaande statusline.
+- Pro: officially provided by Claude Code, no credentials needed.
+- Con: the statusline only exists in the CLI. If the user works in the desktop app, nothing arrives this way.
+- Implementation: a statusline command that forwards the limit fields to the listener and otherwise leaves any existing statusline unchanged.
 
-### B. Lokale bron van de desktop-app
+### B. Local source from the desktop app
 
-*Te verifiëren: of de desktop-app of Claude Code de limieten ergens lokaal beschikbaar maakt (hook-invoer, een bestand, een commando).*
+*To verify: whether the desktop app or Claude Code exposes the limits locally (hook input, a file, a command).*
 
-- Alleen gebruiken als het een bedoelde, stabiele bron is; geen interne cache-bestanden uitlezen.
+- Only use it if it is an intended, stable source; do not read internal cache files.
 
-### C. Usage-endpoint met het inlogtoken
+### C. Usage endpoint with the login token
 
-- Het endpoint waar `/usage` zelf uit put. Ongedocumenteerd, kan zonder aankondiging veranderen, en vereist het lezen van het inlogtoken van Claude Code.
-- **Alleen met uitdrukkelijk akkoord van de gebruiker.** Zonder akkoord wordt deze optie niet gebouwd en niet uitgeprobeerd.
-- Als het gebeurt: token alleen in het geheugen, nooit loggen of wegschrijven, verzoeken alleen naar het officiële domein, rustig pollen (orde van minuten).
+- The endpoint that `/usage` itself uses. Undocumented, can change without notice, and requires reading Claude Code's login token.
+- **Only with the user's explicit consent.** Without consent this option is neither built nor tried.
+- If it happens: keep the token in memory only, never log or store it, send requests only to the official domain, poll gently (on the order of minutes).
 
-### D. Geen betrouwbare bron
+### D. No reliable source
 
-- Dan toont de overlay geen limietbalk en zegt dat eerlijk in het tray-menu, in plaats van een schatting te presenteren als meting.
+- Then the overlay shows no limit bar and says so honestly in the tray menu, instead of presenting an estimate as a measurement.
 
-## Beslissing
+## Decision
 
-Leg na fase 0 aan de gebruiker voor wat A en B opleveren. Werkt geen van beide in de omgeving van de gebruiker, vraag dan of optie C gewenst is.
+After phase 0, present to the user what A and B deliver. If neither works in the user's environment, ask whether option C is wanted.
 
 | | |
 |---|---|
-| Gekozen bron | *nog in te vullen* |
-| Datum | *nog in te vullen* |
-| Reden | *nog in te vullen* |
+| Chosen source | *to be filled in* |
+| Date | *to be filled in* |
+| Reason | *to be filled in* |

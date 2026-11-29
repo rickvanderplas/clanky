@@ -112,6 +112,10 @@ button:disabled {
   font-size: 14px;
 }
 
+.title-project:empty {
+  display: none;
+}
+
 .title-branch {
   display: inline-flex;
   align-items: center;

@@ -404,3 +404,8 @@ export interface ProjectChatLine {
   text: string;
   thread: number | null;
 }
+
+/** True for a name that only repeats "Clanky", which the title bar already shows. */
+export function isAppName(name: string): boolean {
+  return name.trim().toLowerCase() === "clanky";
+}

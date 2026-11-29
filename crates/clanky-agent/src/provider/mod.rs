@@ -1,7 +1,16 @@
 //! Model provider abstraction. Adapters (Claude API, OpenAI-compatible local runtimes)
 //! implement [`ModelProvider`]; [`MockProvider`] replays scripted responses for tests.
 
-use crate::message::{Message, ToolCall};
+pub mod anthropic;
+pub mod claude_cli;
+pub mod openai;
+mod sse;
+
+pub use anthropic::AnthropicProvider;
+pub use claude_cli::ClaudeCliProvider;
+pub use openai::OpenAiCompatibleProvider;
+
+use crate::message::{Message, RawBlocks, ToolCall};
 use crate::tool::ToolSpec;
 use std::collections::VecDeque;
 use std::fmt;
@@ -20,6 +29,8 @@ pub struct ModelResponse {
     pub text: String,
     /// Empty when the model gave its final answer.
     pub tool_calls: Vec<ToolCall>,
+    /// Provider-specific blocks to replay on the next request, see [`RawBlocks`].
+    pub raw: Option<RawBlocks>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +47,10 @@ impl std::error::Error for ProviderError {}
 pub trait ModelProvider: Send + Sync {
     /// Stable id, e.g. "anthropic" or "openai-compatible".
     fn id(&self) -> &str;
+    /// Whether the provider can call Clanky's tools. If not, the agent offers none.
+    fn supports_tools(&self) -> bool {
+        true
+    }
     /// Runs one completion. Streamed text is passed to `on_text` as it arrives; the
     /// returned response holds the complete text and any tool calls.
     fn complete(

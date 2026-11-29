@@ -56,7 +56,7 @@ Modules can offer tools to the agent harness through the `ToolRegistry` service.
 | `status` | Tracks the status (`idle`, `thinking`, `needs_you`, ...; see `overlay/STATUSES.md`). `done` and `error` revert after 3 s. Service `StatusService`, event `StatusChanged`. |
 | `avatar` | Picks the animation for each status from the sprite manifest. Service `AvatarService`; the UI receives an `AvatarView` through the `avatar:view` event. |
 | `chat` | The conversation in the chat bubble. Service `ChatService` (`send`, `say`, `acknowledge`, `set_brain`); events `ChatChanged` (UI: `chat:view`) and `ChatNudge` (UI: `chat:nudge`). Replies come from a `Brain`; until the AI backend exists, `EchoBrain` repeats what you said. |
-| `agent` | Multi-user agent harness (crate `clanky-agent`). Services `ToolRegistry`, `Directory` (users and identities) and `MemoryStore`; built-in tools `memory_remember` and `memory_recall`. See [ADR 0001](adr/0001-agent-harness.md). |
+| `agent` | Multi-user agent harness (crate `clanky-agent`). Services `ToolRegistry`, `Directory` (users and identities) and `MemoryStore`; built-in tools `memory_remember` and `memory_recall`. Installs the agent as the chat's brain, using the Claude API (`ANTHROPIC_API_KEY`), a local OpenAI-compatible model or Claude Code (`claude -p`); settings in `agent.json`, see `crates/clanky-agent/src/module.rs`. See [ADR 0001](adr/0001-agent-harness.md). |
 
 ## Plugging in a brain
 

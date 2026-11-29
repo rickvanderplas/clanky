@@ -18,14 +18,39 @@ pub struct ToolCall {
 pub enum Message {
     User {
         text: String,
+        /// Context Clanky added for this turn (e.g. recalled memories), sent before `text`.
+        /// Stored with the message so the history stays append-only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context: Option<String>,
     },
     Assistant {
         text: String,
         tool_calls: Vec<ToolCall>,
+        /// The provider's own content blocks (thinking, signatures, ...), replayed
+        /// verbatim to the same provider. Other providers use `text` and `tool_calls`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw: Option<RawBlocks>,
     },
     ToolResult {
         call_id: String,
         content: String,
         is_error: bool,
     },
+}
+
+/// Provider-specific content of an assistant turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RawBlocks {
+    /// [`crate::provider::ModelProvider::id`] of the provider that produced it.
+    pub provider: String,
+    pub blocks: Value,
+}
+
+impl Message {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User {
+            text: text.into(),
+            context: None,
+        }
+    }
 }

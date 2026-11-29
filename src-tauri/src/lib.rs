@@ -5,6 +5,7 @@ mod bridge;
 mod overlay;
 mod tray;
 
+use clanky_agent::AgentModule;
 use clanky_core::avatar::AvatarModule;
 use clanky_core::chat::ChatModule;
 use clanky_core::status::StatusModule;
@@ -33,6 +34,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(StatusModule)?;
     kernel.register(AvatarModule::new(manifest, "sprites/clanky/"))?;
     kernel.register(ChatModule::default())?;
+    kernel.register(AgentModule::new())?;
     kernel.start()?;
 
     for m in kernel.list() {

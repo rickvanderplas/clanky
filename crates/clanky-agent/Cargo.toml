@@ -10,3 +10,4 @@ license.workspace = true
 clanky-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq = "2"

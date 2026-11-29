@@ -61,7 +61,10 @@ pub trait ModelProvider: Send + Sync {
 
 - `anthropic`: Claude API.
 - `openai-compatible`: covers local runtimes (Ollama, LM Studio, llama.cpp server) and other hosted APIs with one adapter.
+- `claude-cli`: the user's own Claude Code CLI (`claude -p --output-format stream-json`) with their own login. Claude Code runs its own loop, so this provider is text-only until Clanky's tools reach it over MCP (ADR 0002). The user's Claude Code settings, hooks and MCP servers are not loaded for these calls.
 - `mock`: scripted responses for tests.
+
+Assistant turns keep the provider's own content blocks (for Claude: thinking blocks and their signatures) and replay them verbatim to the same provider. The system prompt is stable per user; per-turn context such as recalled memories is attached to the user message and stored with it, so the history stays append-only. When old turns are dropped, replayed blocks are stripped.
 
 Model choice is a setting with a per-user override, so for example a guest can be routed to a local model.
 
@@ -159,7 +162,7 @@ The desktop app can switch between "this device" and "connect to server". Storag
 
 ## Decisions taken
 
-1. **Model providers**: both from the start. `anthropic` (Claude API) and `openai-compatible` (local runtimes), selectable per user.
+1. **Model providers**: `anthropic` (Claude API) and `openai-compatible` (local runtimes) from the start, plus `claude-cli` (Claude Code with the user's own login). Users marked local-only always use the local model.
 2. **Speaker identification v1**: desktop owner, explicit profile switch with a PIN, and paired devices.
 3. **Runtime**: embedded in the desktop app and as a headless service.
 

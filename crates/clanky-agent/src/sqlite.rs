@@ -5,7 +5,7 @@
 
 use crate::artifact::{Artifact, ArtifactId, ArtifactStore};
 use crate::identity::UserId;
-use crate::memory::{rank, Memory, MemoryError, MemoryStore, Scope, UserScope};
+use crate::memory::{rank, Memory, MemoryError, MemoryStore, Origin, Scope, UserScope};
 use crate::project::{Project, ProjectId, ProjectStore};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS memories (
     project_id INTEGER,                   -- set for project memories
     owner      TEXT    NOT NULL,
     text       TEXT    NOT NULL,
-    created    INTEGER NOT NULL           -- unix seconds
+    created    INTEGER NOT NULL,          -- unix seconds
+    origin     TEXT    NOT NULL DEFAULT 'clanky'
 );
 CREATE INDEX IF NOT EXISTS memories_project ON memories(project_id);
 CREATE TABLE IF NOT EXISTS projects (
@@ -79,13 +80,18 @@ impl SqliteStore {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         db.execute_batch(SCHEMA)?;
+        // Databases from before memories had an origin.
+        let _ = db.execute(
+            "ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'clanky'",
+            [],
+        );
         Ok(Self { db: Mutex::new(db) })
     }
 
     fn memories(&self) -> Vec<Memory> {
         let db = self.db.lock().unwrap();
         let Ok(mut stmt) =
-            db.prepare("SELECT id, scope, project_id, owner, text, created FROM memories")
+            db.prepare("SELECT id, scope, project_id, owner, text, created, origin FROM memories")
         else {
             return Vec::new();
         };
@@ -99,11 +105,12 @@ impl SqliteStore {
                 r.get::<_, String>(3)?,
                 r.get::<_, String>(4)?,
                 r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
             ))
         });
         let Ok(rows) = rows else { return Vec::new() };
         rows.filter_map(Result::ok)
-            .filter_map(|(id, scope, project, owner, text, created)| {
+            .filter_map(|(id, scope, project, owner, text, created, origin)| {
                 let scope = match (scope.as_str(), project) {
                     ("private", _) => Scope::Private,
                     ("household", _) => Scope::Household,
@@ -116,6 +123,7 @@ impl SqliteStore {
                     owner: UserId::new(owner),
                     text,
                     created: UNIX_EPOCH + Duration::from_secs(created.max(0) as u64),
+                    origin: Origin::parse(&origin),
                 })
             })
             .collect()
@@ -135,7 +143,13 @@ fn err(e: rusqlite::Error) -> MemoryError {
 }
 
 impl MemoryStore for SqliteStore {
-    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError> {
+    fn remember_from(
+        &self,
+        who: &UserScope,
+        scope: Scope,
+        text: &str,
+        origin: Origin,
+    ) -> Result<Memory, MemoryError> {
         if !who.can_write(scope) {
             return Err(MemoryError(format!(
                 "not allowed to write {scope:?} memory"
@@ -153,8 +167,16 @@ impl MemoryStore for SqliteStore {
         let (kind, project) = scope_columns(scope);
         let db = self.db.lock().unwrap();
         db.execute(
-            "INSERT INTO memories (scope, project_id, owner, text, created) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![kind, project, who.user().as_str(), text, secs],
+            "INSERT INTO memories (scope, project_id, owner, text, created, origin) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                kind,
+                project,
+                who.user().as_str(),
+                text,
+                secs,
+                origin.as_str()
+            ],
         )
         .map_err(err)?;
         Ok(Memory {
@@ -163,7 +185,42 @@ impl MemoryStore for SqliteStore {
             owner: who.user().clone(),
             text: text.to_string(),
             created: UNIX_EPOCH + Duration::from_secs(secs as u64),
+            origin,
         })
+    }
+
+    fn list(&self, who: &UserScope, scope: Scope) -> Vec<Memory> {
+        let mut list: Vec<Memory> = self
+            .memories()
+            .into_iter()
+            .filter(|m| m.scope == scope && who.can_read(m))
+            .collect();
+        list.sort_by_key(|m| std::cmp::Reverse(m.id));
+        list
+    }
+
+    fn edit(&self, who: &UserScope, id: u64, text: &str) -> Result<Memory, MemoryError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MemoryError("memory text is empty".into()));
+        }
+        let mut memory = self
+            .memories()
+            .into_iter()
+            .find(|m| m.id == id && who.can_read(m))
+            .ok_or_else(|| MemoryError("memory not found".into()))?;
+        if !who.can_write(memory.scope) {
+            return Err(MemoryError("not allowed to change this memory".into()));
+        }
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "UPDATE memories SET text = ?1, origin = 'person' WHERE id = ?2",
+            params![text, id as i64],
+        )
+        .map_err(err)?;
+        memory.text = text.to_string();
+        memory.origin = Origin::Person;
+        Ok(memory)
     }
 
     fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory> {
@@ -486,5 +543,13 @@ mod tests {
         assert_eq!(store.forget(&guest, m.id), Ok(false));
         assert_eq!(store.forget(&me, m.id), Ok(true));
         assert_eq!(store.purge_user(&UserId::new("o")), 0);
+
+        let m = store.remember(&me, Scope::Private, "Likes tea").unwrap();
+        assert_eq!(m.origin, Origin::Clanky);
+        assert!(store.edit(&guest, m.id, "x").is_err());
+        let m = store.edit(&me, m.id, "Likes green tea").unwrap();
+        assert_eq!(m.origin, Origin::Person);
+        assert_eq!(store.list(&me, Scope::Private)[0].text, "Likes green tea");
+        assert!(store.list(&guest, Scope::Private).is_empty());
     }
 }

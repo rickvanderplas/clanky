@@ -19,13 +19,14 @@ pub mod policy;
 pub mod project;
 pub mod provider;
 pub mod sqlite;
+pub mod thread;
 pub mod tool;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
 pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
-pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
+pub use memory::{InMemoryStore, Memory, MemoryStore, Origin, Scope, UserScope};
 pub use message::{Message, ToolCall};
 pub use module::AgentModule;
 pub use policy::{Decision, Policy};
@@ -35,4 +36,5 @@ pub use project::{
 };
 pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 pub use sqlite::SqliteStore;
+pub use thread::{Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadState};
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};

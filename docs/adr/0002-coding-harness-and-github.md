@@ -171,6 +171,18 @@ Accept / Reject / Undo act on the worktree (commit or open a PR, discard, roll b
 6. `dev` module workspace: task list, run summary with fact checks, diff review (CodeMirror 6 merge view), terminal (xterm.js + Rust PTY).
 7. Editor with file tree, checkpoints and rollback, ACP server for external editors, LSP bridge.
 
+## Implementation notes
+
+Steps 1, 4 and the first part of 6 are built in the crate `clanky-code`:
+
+- No ACP or MCP SDK: a small JSON-RPC client over stdio (`acp.rs`) and a Streamable HTTP MCP server on `127.0.0.1` with one bearer token per run (`mcp.rs`). Both are synchronous, like the rest of the workspace.
+- Claude Code runs one `claude -p` process per turn and continues with `--resume`; its permission prompts go to the MCP tool `approve`.
+- Every agent action maps onto a pseudo tool (`code_agent_read`, `code_agent_edit`, `code_agent_execute`, `code_agent_network`, `code_agent_other`) in the ADR 0001 policy, so "Always in this project" is an ordinary per-project override.
+- Checkpoints are `git stash create` snapshots in the task worktree; Undo restores the previous one.
+- Handing a task to another agent starts a new session in the same worktree with a summary of the conversation, since sessions do not carry across agents.
+- Tasks live in memory; they do not survive a restart yet.
+- The review UI uses plain DOM for the diff and the test output; CodeMirror and xterm.js follow with the editor in step 7.
+
 ## Consequences
 
 - Clanky gets strong coding ability quickly, without maintaining its own edit/sandbox stack.

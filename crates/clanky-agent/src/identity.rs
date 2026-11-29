@@ -53,7 +53,7 @@ pub enum Assurance {
 }
 
 /// The resolved speaker of one turn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Principal {
     pub user: UserId,
     pub role: Role,

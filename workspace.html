@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en" data-glass="solid">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clanky workspace</title>
+    <link rel="stylesheet" href="/src/workspace.css" />
+  </head>
+  <body>
+    <div class="window">
+      <div class="sheen" aria-hidden="true"></div>
+      <div class="titlebar" data-tauri-drag-region>
+        <span class="title-name" data-tauri-drag-region>Clanky</span>
+        <span class="title-project" data-tauri-drag-region></span>
+        <span class="title-branch" data-tauri-drag-region hidden>
+          <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="5" r="2.5" /><circle cx="6" cy="19" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 7.5v9M18 10.5c0 4-6 3.5-11 6.5" /></svg>
+          <span class="branch-name"></span>
+        </span>
+        <span class="title-space" data-tauri-drag-region></span>
+        <button type="button" class="win-btn" data-action="minimize" aria-label="Minimise">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 6h10" /></svg>
+        </button>
+        <button type="button" class="win-btn" data-action="maximize" aria-label="Maximise">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="9" height="9" rx="1" /></svg>
+        </button>
+        <button type="button" class="win-btn win-close" data-action="close" aria-label="Close">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
+        </button>
+      </div>
+      <div class="body">
+        <nav aria-label="Project">
+          <div class="group">
+            <label class="group-title" for="project">Project</label>
+            <select id="project" class="field"></select>
+            <div class="add-repo" hidden>
+              <label class="hint" for="repo-path">Link a local git repository to start.</label>
+              <input id="repo-path" class="field" placeholder="Path to a repository" spellcheck="false" autocomplete="off" />
+              <button type="button" class="btn-outline add-repo-btn">Add repository</button>
+            </div>
+          </div>
+          <div class="group">
+            <h2 class="group-title">Sessions</h2>
+            <div class="sessions"></div>
+            <button type="button" class="btn-text new-session">New session</button>
+          </div>
+          <div class="group">
+            <h2 class="group-title">Changed files</h2>
+            <div class="files"></div>
+          </div>
+        </nav>
+        <main>
+          <div class="tabs" role="tablist" aria-label="Review"></div>
+          <div class="review">
+            <div class="review-head">
+              <div class="review-title">
+                <span class="review-name"></span>
+                <span class="review-stats"></span>
+              </div>
+              <div class="review-actions"></div>
+            </div>
+            <div class="review-body"></div>
+          </div>
+          <div class="console">
+            <div class="tabs console-tabs" role="tablist" aria-label="Output">
+              <button type="button" class="tab on" data-console="terminal">Terminal</button>
+              <button type="button" class="tab" data-console="log">Agent log</button>
+            </div>
+            <div class="console-body code" tabindex="0"></div>
+          </div>
+        </main>
+        <aside aria-label="Chat with Clanky">
+          <div class="who">
+            <div class="who-sprite"></div>
+            <div class="who-text">
+              <span class="who-name">Clanky</span>
+              <span class="who-state">Ready</span>
+            </div>
+          </div>
+          <div class="chat" aria-live="polite"></div>
+          <div class="composer-box">
+            <label for="composer" class="sr-only">Message the coding agent</label>
+            <textarea id="composer" rows="2" placeholder="Give a coding agent a task"></textarea>
+            <div class="composer-row">
+              <div class="segmented agents" role="group" aria-label="Agent"></div>
+              <span class="composer-space"></span>
+              <button type="button" class="btn-copper send">Send</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </div>
+    <script type="module" src="/src/workspace.ts"></script>
+  </body>
+</html>

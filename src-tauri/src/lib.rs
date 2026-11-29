@@ -6,8 +6,10 @@ mod overlay;
 mod projects;
 mod settings_window;
 mod tray;
+mod workspace_window;
 
 use clanky_agent::AgentModule;
+use clanky_code::CodeModule;
 use clanky_core::avatar::AvatarModule;
 use clanky_core::chat::ChatModule;
 use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesService};
@@ -43,6 +45,8 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(PresenceModule::default())?;
     let database = app.path().app_data_dir()?.join("clanky.db");
     kernel.register(AgentModule::new().with_database(database))?;
+    let worktrees = app.path().app_data_dir()?.join("worktrees");
+    kernel.register(CodeModule::new(worktrees))?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -91,7 +95,8 @@ pub(crate) fn apply_preferences(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -101,12 +106,9 @@ pub fn run() {
             projects::artifact_protocol(ctx.app_handle(), &request)
         })
         .setup(|app| {
-            // A desktop companion, not a regular app: no Dock icon, and opening Clanky
-            // never pulls you back to another Space.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
+            bridge::forward_code_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
@@ -121,6 +123,8 @@ pub fn run() {
                 overlay::follow_spaces(&win);
                 overlay::watch_cursor(&win);
                 win.show()?;
+                // Showing the window must not have changed it, but check once.
+                overlay::follow_spaces(&win);
             }
             tray::create(app.handle())?;
             Ok(())
@@ -168,7 +172,25 @@ pub fn run() {
             projects::decision_answer,
             projects::project_chat_lines,
             projects::project_chat_send,
+            bridge::workspace_open,
+            bridge::code_overview,
+            bridge::code_events,
+            bridge::code_diff,
+            bridge::code_add_repo,
+            bridge::code_start,
+            bridge::code_send,
+            bridge::code_answer,
+            bridge::code_cancel,
+            bridge::code_accept,
+            bridge::code_reject,
+            bridge::code_undo,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("failed to start Clanky");
+    // A desktop companion, not a regular app: no Dock icon, and Clanky can float over
+    // other apps' full-screen Spaces. This only takes effect before the app launches,
+    // so it can't go in `setup`.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|_, _| {});
 }

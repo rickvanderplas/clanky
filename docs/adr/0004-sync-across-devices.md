@@ -49,7 +49,7 @@ Settings get a scope in code: `Shared` or `Device`. A module declares the scope 
 
 ### 2. Ids
 
-Records get ids that can be made offline without clashing: random 63-bit integers (positive `i64`, the SQLite `INTEGER` range). With a few million records the chance of a clash is far below one in a million, and the types (`ProjectId(u64)` and friends) stay as they are. The hub rejects a clash and the device makes a new id.
+Records get ids that can be made offline without clashing: random 53-bit integers, the largest a JavaScript number holds exactly, so ids survive the trip through the UI. With a hundred thousand records the chance of a clash is below one in a million, and the types (`ProjectId(u64)` and friends) stay as they are. The hub rejects a clash and the device makes a new id.
 
 ### 3. Change log
 

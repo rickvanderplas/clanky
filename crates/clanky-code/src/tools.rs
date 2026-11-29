@@ -53,6 +53,7 @@ impl Tool for TaskTool {
             backend: input["agent"].as_str().map(String::from),
             test_command: None,
             resume: None,
+            thread: ctx.thread,
         })?;
         Ok(format!(
             "Started coding task {id} in project \"{}\". It runs in its own branch; progress and the review show in the workspace.",

@@ -3,6 +3,7 @@
 
 use crate::identity::Principal;
 use crate::project::Project;
+use crate::thread::ThreadId;
 use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
@@ -40,6 +41,8 @@ pub struct ToolContext<'a> {
     pub conversation_id: &'a str,
     /// The project the conversation runs in, if any.
     pub project: Option<&'a Project>,
+    /// The thread this call runs in; `None` in a normal or project chat.
+    pub thread: Option<ThreadId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

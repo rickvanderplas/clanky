@@ -120,6 +120,17 @@ pub struct PreferencesChanged {
     pub current: Preferences,
 }
 
+/// Preferences that are the same on every device (ADR 0004). Placement, position,
+/// start at login and stay on top belong to the device.
+const SHARED: &[&str] = &[
+    "size",
+    "fps",
+    "auto_open_chat",
+    "suggested_replies",
+    "auto_close_secs",
+    "sleep_after_mins",
+];
+
 /// Service provided by [`PreferencesModule`].
 pub struct PreferencesService {
     events: EventBus,
@@ -129,6 +140,7 @@ pub struct PreferencesService {
 
 impl PreferencesService {
     pub fn new(events: EventBus, settings: Settings) -> Self {
+        settings.share(SHARED);
         let current = load(&settings).sanitized();
         Self {
             events,
@@ -161,6 +173,23 @@ impl PreferencesService {
             current: prefs.clone(),
         });
         saved.map(|_| prefs)
+    }
+
+    /// Reads the stored preferences again, after shared values came from another
+    /// device, and publishes the change.
+    pub fn reload(&self) {
+        let prefs = load(&self.settings).sanitized();
+        let previous = {
+            let mut cur = self.current.lock().unwrap();
+            if *cur == prefs {
+                return;
+            }
+            std::mem::replace(&mut *cur, prefs.clone())
+        };
+        self.events.publish(PreferencesChanged {
+            previous,
+            current: prefs,
+        });
     }
 
     /// Changes some preferences, e.g. `svc.update(|p| p.size = 120)`.
@@ -213,6 +242,25 @@ mod tests {
 
         let again = PreferencesService::new(bus, settings(&store));
         assert_eq!(again.get().size, 120);
+    }
+
+    #[test]
+    fn shared_values_from_another_device_reload() {
+        let store: Arc<dyn SettingsStore> = Arc::new(MemoryStore::default());
+        let bus = EventBus::new();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        bus.subscribe::<PreferencesChanged>(move |e| s.lock().unwrap().push(e.current.size));
+        let settings = settings(&store);
+        let svc = PreferencesService::new(bus, settings.clone());
+        assert!(settings.apply_shared("size", Value::from(130)).unwrap());
+        assert!(!settings
+            .apply_shared("start_at_login", Value::from(true))
+            .unwrap());
+        svc.reload();
+        assert_eq!(svc.get().size, 130);
+        assert!(!svc.get().start_at_login);
+        assert_eq!(*seen.lock().unwrap(), [130]);
     }
 
     #[test]

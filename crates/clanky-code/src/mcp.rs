@@ -7,7 +7,9 @@
 
 use crate::claude;
 use crate::event::{ActionKind, PermissionAnswer, PermissionRequest};
-use clanky_agent::{Decision, Policy, Principal, Project, ToolContext, ToolRegistry, ToolSpec};
+use clanky_agent::{
+    Decision, Policy, Principal, Project, ThreadId, ToolContext, ToolRegistry, ToolSpec,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,6 +31,8 @@ pub struct McpSession {
     pub project: Option<Project>,
     /// Conversation id handed to tools, e.g. `code-7`.
     pub conversation_id: String,
+    /// The project thread the task runs for, if any.
+    pub thread: Option<ThreadId>,
     pub approver: Approver,
 }
 
@@ -182,6 +186,7 @@ impl McpHandler {
             principal: &session.principal,
             conversation_id: &session.conversation_id,
             project: session.project.as_ref(),
+            thread: session.thread,
         };
         match tool.call(&ctx, args) {
             Ok(text) => text_result(text, false),
@@ -363,6 +368,7 @@ mod tests {
             },
             project: None,
             conversation_id: "code-1".into(),
+            thread: None,
             approver: Arc::new(move |_| answer),
         }
     }

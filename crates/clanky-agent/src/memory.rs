@@ -22,6 +22,37 @@ pub enum Scope {
     Project(ProjectId),
 }
 
+/// Who wrote a memory, shown next to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// Saved by Clanky during a conversation.
+    #[default]
+    Clanky,
+    /// Saved during a coding agent run.
+    CodingRun,
+    /// Written or edited by a person.
+    Person,
+}
+
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Clanky => "clanky",
+            Self::CodingRun => "coding_run",
+            Self::Person => "person",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "coding_run" => Self::CodingRun,
+            "person" => Self::Person,
+            _ => Self::Clanky,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
     pub id: u64,
@@ -30,6 +61,8 @@ pub struct Memory {
     pub owner: UserId,
     pub text: String,
     pub created: SystemTime,
+    #[serde(default)]
+    pub origin: Origin,
 }
 
 /// What a principal may see and change. Fields are private on purpose.
@@ -116,7 +149,21 @@ impl fmt::Display for MemoryError {
 impl std::error::Error for MemoryError {}
 
 pub trait MemoryStore: Send + Sync {
-    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError>;
+    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError> {
+        self.remember_from(who, scope, text, Origin::Clanky)
+    }
+    /// Like [`MemoryStore::remember`], recording who wrote it.
+    fn remember_from(
+        &self,
+        who: &UserScope,
+        scope: Scope,
+        text: &str,
+        origin: Origin,
+    ) -> Result<Memory, MemoryError>;
+    /// Every memory of `scope` that `who` can see, newest first.
+    fn list(&self, who: &UserScope, scope: Scope) -> Vec<Memory>;
+    /// Replaces the text of a memory `who` may change; it becomes the person's.
+    fn edit(&self, who: &UserScope, id: u64, text: &str) -> Result<Memory, MemoryError>;
     /// Memories visible to `who` that best match `query`; an empty query returns the newest.
     fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory>;
     /// Deletes a memory `who` can see and is allowed to change. Returns false if not found.
@@ -175,7 +222,13 @@ fn words(text: &str) -> Vec<String> {
 }
 
 impl MemoryStore for InMemoryStore {
-    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError> {
+    fn remember_from(
+        &self,
+        who: &UserScope,
+        scope: Scope,
+        text: &str,
+        origin: Origin,
+    ) -> Result<Memory, MemoryError> {
         if !who.can_write(scope) {
             return Err(MemoryError(format!(
                 "not allowed to write {scope:?} memory"
@@ -193,9 +246,41 @@ impl MemoryStore for InMemoryStore {
             owner: who.user.clone(),
             text: text.to_string(),
             created: SystemTime::now(),
+            origin,
         };
         inner.1.push(memory.clone());
         Ok(memory)
+    }
+
+    fn list(&self, who: &UserScope, scope: Scope) -> Vec<Memory> {
+        let inner = self.inner.lock().unwrap();
+        let mut list: Vec<Memory> = inner
+            .1
+            .iter()
+            .filter(|m| m.scope == scope && who.can_read(m))
+            .cloned()
+            .collect();
+        list.sort_by_key(|m| std::cmp::Reverse(m.id));
+        list
+    }
+
+    fn edit(&self, who: &UserScope, id: u64, text: &str) -> Result<Memory, MemoryError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MemoryError("memory text is empty".into()));
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let m = inner
+            .1
+            .iter_mut()
+            .find(|m| m.id == id && who.can_read(m))
+            .ok_or_else(|| MemoryError("memory not found".into()))?;
+        if !who.can_write(m.scope) {
+            return Err(MemoryError("not allowed to change this memory".into()));
+        }
+        m.text = text.to_string();
+        m.origin = Origin::Person;
+        Ok(m.clone())
     }
 
     fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory> {

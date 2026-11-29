@@ -7,6 +7,7 @@ use crate::message::{Message, ToolCall};
 use crate::policy::{Decision, Policy};
 use crate::project::{Project, ProjectError, ProjectId, ProjectService};
 use crate::provider::{ModelProvider, ModelRequest, ProviderError};
+use crate::thread::ThreadId;
 use crate::tool::{ToolContext, ToolRegistry, ToolSpec};
 use clanky_core::status::{Status, StatusService};
 use std::collections::HashMap;
@@ -17,6 +18,14 @@ use std::sync::{Arc, Mutex};
 pub const PERSONA: &str = "\
 You are Clanky, a personal assistant with the manner of a quick-witted butler. Keep replies \
 short: a few sentences unless asked for more. An occasional dry remark is welcome.";
+
+fn join_context(extra: Option<&str>, recalled: Option<String>) -> Option<String> {
+    match (extra.map(str::trim).filter(|e| !e.is_empty()), recalled) {
+        (Some(e), Some(r)) => Some(format!("{e}\n\n{r}")),
+        (Some(e), None) => Some(e.to_string()),
+        (None, r) => r,
+    }
+}
 
 /// One extra line for children; everyone else gets the plain persona.
 fn tone_for(role: Role) -> &'static str {
@@ -61,6 +70,10 @@ pub struct Turn<'a> {
     pub text: &'a str,
     /// The project the conversation runs in; the speaker must be a member.
     pub project: Option<ProjectId>,
+    /// The thread this turn runs in, if any.
+    pub thread: Option<ThreadId>,
+    /// Extra context for this turn only, such as thread updates; passed as data.
+    pub context: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -216,7 +229,18 @@ impl Agent {
         on_text: &mut dyn FnMut(&str),
     ) -> Result<TurnOutcome, AgentError> {
         let principal = self.directory.resolve(turn.channel, turn.speaker);
-        let result = self.run(&principal, turn, on_text);
+        self.run_turn_as(&principal, turn, on_text)
+    }
+
+    /// Runs one turn for a known principal, e.g. a thread acting for the person who
+    /// started it. The turn's channel and speaker are not resolved again.
+    pub fn run_turn_as(
+        &self,
+        principal: &Principal,
+        turn: Turn,
+        on_text: &mut dyn FnMut(&str),
+    ) -> Result<TurnOutcome, AgentError> {
+        let result = self.run(principal, turn, on_text);
         self.set_status(match result {
             Ok(_) => Status::Done,
             Err(_) => Status::Error,
@@ -250,7 +274,7 @@ impl Agent {
         let mut messages = self.session(&key);
         messages.push(Message::User {
             text: turn.text.to_string(),
-            context: self.recall(principal, project, turn.text),
+            context: join_context(turn.context, self.recall(principal, project, turn.text)),
         });
 
         let tools: Vec<ToolSpec> = if provider.supports_tools() {
@@ -348,6 +372,7 @@ impl Agent {
             principal,
             conversation_id: turn.conversation_id,
             project,
+            thread: turn.thread,
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             tool.call(&ctx, call.input.clone())
@@ -555,6 +580,8 @@ mod tests {
             speaker,
             text,
             project: None,
+            thread: None,
+            context: None,
         }
     }
 

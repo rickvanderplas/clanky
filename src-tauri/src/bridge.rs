@@ -360,6 +360,7 @@ pub fn code_start(
         backend: agent,
         test_command: None,
         resume: None,
+        thread: None,
     })
 }
 

@@ -70,14 +70,14 @@ pub fn open_glass_window(
 }
 
 #[cfg(target_os = "windows")]
-fn apply_glass(win: &tauri::WebviewWindow) -> bool {
+pub(crate) fn apply_glass(win: &tauri::WebviewWindow) -> bool {
     // Anthracite tint under the page's own tint (see settings.css), so the desktop
     // stays a soft blur instead of showing through.
     window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 200))).is_ok()
 }
 
 #[cfg(target_os = "macos")]
-fn apply_glass(win: &tauri::WebviewWindow) -> bool {
+pub(crate) fn apply_glass(win: &tauri::WebviewWindow) -> bool {
     use window_vibrancy::{NSVisualEffectMaterial, NSVisualEffectState};
     window_vibrancy::apply_vibrancy(
         win,
@@ -89,6 +89,6 @@ fn apply_glass(win: &tauri::WebviewWindow) -> bool {
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn apply_glass(_: &tauri::WebviewWindow) -> bool {
+pub(crate) fn apply_glass(_: &tauri::WebviewWindow) -> bool {
     false
 }

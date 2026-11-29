@@ -11,7 +11,7 @@ use crate::mcp::{McpServer, McpSession};
 use crate::permission;
 use crate::summary::{self, TestRun, TestState};
 use crate::worktree::{self, Worktree};
-use clanky_agent::{Decision, ModelProvider, Policy, Principal, Project};
+use clanky_agent::{Decision, ModelProvider, Policy, Principal, Project, ThreadId};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -34,6 +34,8 @@ pub struct StartTask {
     pub test_command: Option<String>,
     /// Agent session to continue.
     pub resume: Option<String>,
+    /// The project thread this task works for; Clanky's tools see it.
+    pub thread: Option<ThreadId>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +71,7 @@ struct Task {
     backend: Mutex<String>,
     test_command: Option<String>,
     resume: Option<String>,
+    thread: Option<ThreadId>,
     state: Mutex<TaskState>,
     log: Mutex<Vec<TaskEvent>>,
     worktree: Mutex<Option<Worktree>>,
@@ -240,6 +243,7 @@ impl CodeService {
             backend: Mutex::new(backend),
             test_command: req.test_command,
             resume: req.resume,
+            thread: req.thread,
             state: Mutex::new(TaskState::Starting),
             log: Mutex::default(),
             worktree: Mutex::default(),
@@ -310,6 +314,7 @@ impl CodeService {
                 principal: task.principal.clone(),
                 project: Some(task.project.clone()),
                 conversation_id: format!("code-{}", task.id),
+                thread: task.thread,
                 approver: Arc::new(move |r| sink.permission(r)),
             });
             *task.mcp_token.lock().unwrap() = Some(token.clone());
@@ -962,6 +967,7 @@ mod tests {
                 backend: None,
                 test_command: Some("exit 0".into()),
                 resume: None,
+                thread: None,
             })
             .unwrap();
 
@@ -1038,6 +1044,7 @@ mod tests {
                 backend: None,
                 test_command: None,
                 resume: None,
+                thread: None,
             })
         };
         assert!(start(Principal::guest(), project.clone()).is_err());

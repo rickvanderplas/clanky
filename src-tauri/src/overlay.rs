@@ -34,6 +34,26 @@ pub fn window(app: &tauri::AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
 
+/// On macOS a window lives on one Space, so Clanky would stay behind on the desktop when
+/// you switch to another Space or a full-screen app. This puts him on every Space and
+/// lets him float over full-screen apps too. Must run on the main thread.
+#[cfg(target_os = "macos")]
+pub fn follow_spaces(win: &WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as B};
+    let Ok(ptr) = win.ns_window() else {
+        return;
+    };
+    // SAFETY: Tauri hands out a valid NSWindow pointer for as long as the window exists,
+    // and we are on the main thread.
+    let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
+    ns_window.setCollectionBehavior(
+        B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle,
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn follow_spaces(_win: &WebviewWindow) {}
+
 /// Work area of the window's monitor as (x, y, width, height) in logical px.
 fn work_area(win: &WebviewWindow) -> Option<(f64, f64, f64, f64)> {
     let monitor = win

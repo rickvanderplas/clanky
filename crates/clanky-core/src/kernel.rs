@@ -46,6 +46,18 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Kernel {
+    /// The settings of every module that has started, by module id; what sync reads
+    /// and writes (ADR 0004).
+    pub fn module_settings(&self) -> Vec<(&'static str, Settings)> {
+        let mut all: Vec<_> = self
+            .contexts
+            .iter()
+            .map(|(id, ctx)| (*id, ctx.settings.clone()))
+            .collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
+    }
+
     pub fn new(store: Arc<dyn SettingsStore>) -> Self {
         Self {
             events: EventBus::new(),

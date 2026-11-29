@@ -1,0 +1,954 @@
+/*
+ * The projects window: projects, the project chat with its threads, and the artifact
+ * viewer. It shares the window frame and controls with settings; see docs/BRAND.md.
+ */
+@import "./settings.css";
+
+html,
+body {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+a {
+  color: var(--copper-light);
+}
+
+a:hover {
+  color: #f0bc98;
+}
+
+a:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--copper-light);
+  outline-offset: 2px;
+}
+
+.title-sub {
+  margin-left: 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.title-sub:empty {
+  display: none;
+}
+
+.title-sub::before {
+  content: "/";
+  margin-right: 8px;
+  color: var(--line-strong);
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* --- Layout --- */
+
+nav {
+  flex: 0 0 270px;
+  padding: 18px 12px;
+  gap: 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+main {
+  padding: 0;
+  gap: 0;
+  border-left: 1px solid var(--line);
+}
+
+.page {
+  box-sizing: border-box;
+  padding: 30px clamp(20px, 3vw, 40px) 40px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 36px;
+  align-content: flex-start;
+}
+
+.page > header {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 20px;
+}
+
+.page-title {
+  flex: 1 1 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-col {
+  flex: 999 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
+.page-side {
+  flex: 1 1 300px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+h1 {
+  font-size: 34px;
+}
+
+h2.section {
+  margin: 0;
+  font-family: "Young Serif", serif;
+  font-weight: 400;
+  font-size: 22px;
+}
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.meta {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+
+.list > * {
+  border-bottom: 1px solid var(--line);
+}
+
+.empty {
+  margin: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: 15px;
+  color: var(--muted);
+}
+
+/* --- Controls --- */
+
+.field {
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.42);
+  font:
+    15px/1.55 "Schibsted Grotesk",
+    sans-serif;
+}
+
+.field:focus {
+  outline: none;
+  border-color: var(--copper);
+}
+
+textarea.field {
+  resize: vertical;
+}
+
+select.field {
+  width: auto;
+}
+
+.btn {
+  border-radius: 8px;
+  border: 0;
+  background: var(--copper);
+  color: var(--copper-ink);
+  font-weight: 600;
+}
+
+.btn:hover {
+  background: var(--copper-hover);
+}
+
+.btn:disabled {
+  background: var(--line-strong);
+  color: var(--muted);
+  cursor: default;
+}
+
+.btn.quiet {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+.btn.quiet:hover {
+  background: #3a312c;
+  border-color: var(--copper);
+}
+
+.link-btn {
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font:
+    500 14px "Schibsted Grotesk",
+    sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.link-btn:hover {
+  color: var(--cream);
+}
+
+.back {
+  align-self: flex-start;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font:
+    500 14px "Schibsted Grotesk",
+    sans-serif;
+  cursor: pointer;
+}
+
+.back:hover {
+  color: var(--cream);
+}
+
+/* --- Nav items --- */
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nav-group h2 {
+  margin: 0 12px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.nav-group.bottom {
+  margin-top: auto;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cream);
+  font-family: "Schibsted Grotesk", sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover {
+  background: #3a312c;
+}
+
+.item[aria-current="page"] {
+  background: var(--hover);
+}
+
+.item-title {
+  font-size: 15px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.item.thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding: 10px 12px;
+}
+
+.item.thread .item-meta {
+  grid-column: span 2;
+}
+
+.item.version {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  align-items: center;
+  padding: 8px 10px;
+}
+
+.version-n {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--copper-light);
+}
+
+/* --- Thread state tags --- */
+
+.st {
+  align-self: start;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border-radius: 4px;
+  color: var(--muted);
+  border: 1px solid var(--line-strong);
+}
+
+.st-working {
+  color: var(--copper-light);
+  border-color: rgba(214, 140, 96, 0.6);
+}
+
+.st-blocked {
+  background: var(--copper);
+  border-color: var(--copper);
+  color: var(--copper-ink);
+}
+
+.st-review_ready {
+  background: var(--cream);
+  border-color: var(--cream);
+  color: var(--anthracite);
+}
+
+.st-failed {
+  color: #f0b3a3;
+  border-color: rgba(227, 160, 143, 0.7);
+}
+
+/* --- Project page --- */
+
+.memory-row {
+  display: flex;
+  gap: 16px;
+  padding: 14px 0;
+}
+
+.memory-text {
+  flex-grow: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.memory-row .actions {
+  align-items: flex-start;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.35);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.banner > span {
+  flex: 1 1 260px;
+}
+
+.banner.copper {
+  padding: 10px 14px;
+  border: 1px solid rgba(214, 140, 96, 0.75);
+  background: rgba(198, 123, 75, 0.12);
+}
+
+.source-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.source-text {
+  flex-grow: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+}
+
+.source-text .item-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.add-source .field[type="text"] {
+  flex: 1 1 180px;
+  width: auto;
+}
+
+.row-link {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--cream);
+  font:
+    15px "Schibsted Grotesk",
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-link:hover {
+  color: #f0bc98;
+}
+
+.row-link .item-meta {
+  white-space: nowrap;
+}
+
+/* --- Threads --- */
+
+.slots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 14px;
+}
+
+.slot-bar {
+  display: flex;
+  gap: 5px;
+}
+
+.slot-bar span {
+  flex-grow: 1;
+  height: 8px;
+  border-radius: 2px;
+  border: 1px solid var(--line-strong);
+}
+
+.slot-bar span.on {
+  background: var(--copper);
+  border-color: var(--copper);
+}
+
+.pane {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pane-head h1 {
+  font-size: 22px;
+}
+
+.pane-head .grow {
+  flex: 1 1 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-sprite {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+
+.chat-sprite .clanky-sprite {
+  width: 48px;
+  height: 48px;
+}
+
+.chat-scroll {
+  flex-grow: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column-reverse;
+  padding: 20px 24px;
+  scrollbar-width: thin;
+}
+
+.chat-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 680px;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.chat-lines p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.from-you {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 8px 12px;
+  border-radius: 8px 8px 2px 8px;
+  background: var(--cream);
+  color: var(--anthracite);
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.update {
+  color: #d6c9bc;
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  flex-grow: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.thinking {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.composer {
+  flex-shrink: 0;
+  margin: 0 24px 16px;
+  max-width: 700px;
+  padding: 10px;
+  border-radius: 11px;
+  background: rgba(18, 14, 12, 0.42);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.35),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.composer textarea {
+  flex-grow: 1;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--cream);
+  font:
+    15px/1.45 "Schibsted Grotesk",
+    sans-serif;
+  padding: 2px 4px;
+}
+
+.composer textarea:focus {
+  outline: none;
+}
+
+.composer textarea::placeholder {
+  color: var(--placeholder);
+}
+
+.decision {
+  border: 1px solid rgba(214, 140, 96, 0.75);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: rgba(198, 123, 75, 0.08);
+}
+
+.decision h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.decision.done {
+  padding: 12px 16px;
+  gap: 4px;
+  border-color: var(--line);
+  background: transparent;
+}
+
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.25);
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+  font-family: "Schibsted Grotesk", sans-serif;
+}
+
+.opt:hover {
+  border-color: var(--copper);
+  background: rgba(198, 123, 75, 0.1);
+}
+
+.opt.rec {
+  border-color: rgba(214, 140, 96, 0.75);
+}
+
+.opt-text {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.opt-label {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.opt-why {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.opt-rec {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--copper-light);
+  white-space: nowrap;
+}
+
+.thread-head {
+  padding: 18px 24px;
+  align-items: flex-start;
+}
+
+.thread-head h1 {
+  font-size: 26px;
+}
+
+.thread-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  font-size: 14px;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+.history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 680px;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.history li {
+  white-space: pre-wrap;
+}
+
+.history strong {
+  font-weight: 600;
+}
+
+.thread-body {
+  flex-grow: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.thread-body > p,
+.thread-body > .options {
+  max-width: 680px;
+  margin: 0;
+}
+
+/* --- Artifacts --- */
+
+.artifact {
+  flex-grow: 1;
+  box-sizing: border-box;
+  padding: 24px clamp(20px, 3vw, 36px) 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.artifact h1 {
+  font-size: 30px;
+}
+
+.view-toggle {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+}
+
+.view-toggle .seg {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.net-row label {
+  font-size: 14px;
+}
+
+.frame {
+  flex-grow: 1;
+  min-height: 520px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  display: flex;
+  background: rgba(18, 14, 12, 0.3);
+}
+
+.frame iframe {
+  flex-grow: 1;
+  border: 0;
+  background: #fff;
+}
+
+.frame iframe.dark {
+  background: transparent;
+}
+
+.frame pre {
+  margin: 0;
+  flex-grow: 1;
+  padding: 18px 20px;
+  background: rgba(18, 14, 12, 0.5);
+  color: #d6c9bc;
+  font:
+    13px/1.65 ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+  white-space: pre-wrap;
+  overflow: auto;
+}
+
+.frame .svg {
+  flex-grow: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.frame .svg img {
+  max-width: 100%;
+  max-height: 640px;
+}
+
+.markdown {
+  flex-grow: 1;
+  overflow: auto;
+  padding: 32px clamp(20px, 4vw, 56px);
+}
+
+.markdown > div {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #d6c9bc;
+}
+
+.markdown h1,
+.markdown h2 {
+  margin: 0;
+  font-family: "Young Serif", serif;
+  font-weight: 400;
+  font-size: 28px;
+  color: var(--cream);
+}
+
+.markdown h2 {
+  font-size: 22px;
+}
+
+.markdown h3 {
+  margin: 8px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--cream);
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre {
+  margin: 0;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 20px;
+}
+
+.markdown code {
+  font:
+    14px ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+.markdown pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.5);
+  overflow: auto;
+}
+
+.error {
+  color: #f0b3a3;
+  font-size: 14px;
+}
+
+.msg-in {
+  animation: msg-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msg-in {
+    animation: none;
+  }
+}

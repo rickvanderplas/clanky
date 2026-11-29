@@ -4,6 +4,7 @@ description = "Clanky desktop app (Tauri shell around clanky-core)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [lib]
 name = "clanky_lib"

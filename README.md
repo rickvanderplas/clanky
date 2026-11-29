@@ -1,12 +1,34 @@
-# Clanky
+<p align="center">
+  <img src="docs/assets/clanky-hero.png" width="124" height="124" alt="Clanky, a small robot in a top hat, idling">
+</p>
 
-Personal AI assistant. All logic lives in Rust; features are added as separate modules. Desktop first, iOS later.
+<h1 align="center">Clanky</h1>
 
-## Stack
+<p align="center">
+  A personal AI assistant that lives on your desktop.<br>
+  Rust underneath, a little brass on top.
+</p>
 
-- **Rust core** (`crates/clanky-core`): modules, events, services, settings, status and sprites. No UI or Tauri dependencies, so an iOS app can reuse it later.
-- **Tauri v2** (`src-tauri`): desktop shell that starts the core and connects it to the UI through commands and events.
-- **Thin web frontend** (`src`, TypeScript + Vite): only draws what Rust provides.
+<p align="center">
+  <a href="#getting-started">Getting started</a>&emsp;
+  <a href="#how-it-is-built">How it is built</a>&emsp;
+  <a href="docs/MODULES.md">Modules</a>&emsp;
+  <a href="docs/SPRITES-MANIFEST.md">Sprites</a>
+</p>
+
+---
+
+Clanky sits in the corner of your screen and shows what your assistant is doing: thinking, working, waiting on you, done. Every capability is a separate module, so new features are added without touching the rest. Desktop comes first; an iOS app will reuse the same core.
+
+## How it is built
+
+| Layer | Where | Role |
+|---|---|---|
+| Core | `crates/clanky-core` | Kernel, modules, events, services, settings, status and sprites. Pure Rust, no UI or Tauri dependencies. |
+| Shell | `src-tauri` | Tauri v2 app. Starts the core and bridges it to the UI through commands and events. |
+| Face | `src` | Thin TypeScript + Vite frontend. Draws what the core tells it to, nothing more. |
+
+All logic stays in Rust. The frontend is a renderer, which keeps the core portable to iOS later.
 
 ## Getting started
 
@@ -19,15 +41,45 @@ cargo test          # Rust core tests
 npm run app:build   # build an installer
 ```
 
-## Layout
+## Clanky's moods
+
+Each status the core reports maps to a hand-drawn animation: 96 × 96 pixels, 60 fps.
+
+| Status | Animation |
+|---|---|
+| `idle` | Idle, blinking and breathing |
+| `thinking` | Thinking |
+| `reading`, `writing`, `running`, `subagents`, `compacting` | Working |
+| `needs_you` | Waiting for you |
+| `done` | Success, plays once |
+| `error` | Error, plays once |
+
+Sprites and their manifest live in [`assets/sprites/clanky`](assets/sprites/clanky). The format is described in [docs/SPRITES-MANIFEST.md](docs/SPRITES-MANIFEST.md).
+
+## Project layout
 
 ```
 crates/clanky-core/   kernel, modules and their logic (Rust)
 src-tauri/            Tauri app: builds the kernel, commands and events (bridge.rs)
 src/                  web frontend: draws the avatar, dev controls
 assets/sprites/       sprite sets with manifest.json
-tools/sprites/        scripts that build the sprites
-docs/                 MODULES.md, SPRITES-MANIFEST.md, overlay/ (plan for the status overlay)
+tools/sprites/        scripts that build the sprites and the README image
+docs/                 module guide, sprite manifest, overlay plan
 ```
 
-Adding a module: see [docs/MODULES.md](docs/MODULES.md).
+## Adding a module
+
+Write a Rust type that implements `Module`, register it in `build_kernel` and, if the UI needs it, expose a command in the bridge. The full walkthrough is in [docs/MODULES.md](docs/MODULES.md).
+
+## Documentation
+
+- [Modules](docs/MODULES.md): how features plug into the kernel
+- [Sprite manifest](docs/SPRITES-MANIFEST.md): animation format the app loads
+- [Brand](docs/BRAND.md): colors, type and tone for anything Clanky shows
+- [Status overlay](docs/overlay/PLAN.md): plan, principles and statuses for the desktop overlay
+
+## License
+
+The code is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+
+The Clanky name, character, sprites, icons, other artwork and brand guidelines are not covered by that license: all rights reserved. See [LICENSE-ASSETS.md](LICENSE-ASSETS.md).

@@ -6,6 +6,7 @@ members = ["crates/clanky-core", "src-tauri"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.80"
+license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 clanky-core = { path = "crates/clanky-core" }

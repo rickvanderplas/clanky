@@ -38,12 +38,29 @@ Protocols:
 1. `clanky-agent` gets an **ACP client** (crate `agent-client-protocol`) and a `coding` module. A coding agent runs as a child process; Clanky is its client. Because it is a separate process behind a protocol, no proprietary or differently licensed code is linked into Clanky (AGPL stays clean; Apache-2.0 crates are compatible).
 2. **Backends**, selectable per user and per task:
    - **Codex** (default): open source, Rust, native sandbox on all three desktop OSes including Windows, works with local models. Via `codex-acp`; `codex app-server` is the fallback if ACP misses something we need.
-   - **Claude Code** (opt-in): via `claude-agent-acp`, using the user's own installed, unmodified Claude Code and the user's own credentials (API key, or their own subscription where Anthropic allows it). Clanky never ships or patches the binary.
+   - **Claude Code** (opt-in): driven directly through its own headless CLI, using the user's own installed, unmodified Claude Code and the user's own login (subscription or API key). Clanky never ships or patches the binary. See "Claude Code via the CLI" below. `claude-agent-acp` is a secondary route if we want one ACP code path for everything.
    - **goose**: fully open fallback, and the route for local-only users.
 3. The Clanky agent loop exposes one high-level tool, `code.task { repo, goal, backend? }` (effect `Write`), plus `code.status` / `code.cancel`. The coding agent gets the detailed work; Clanky keeps the conversation, memory and permissions.
 4. **ACP permission requests map onto ADR 0001 policy.** Every request from the coding agent (write file, run command, network) is checked with the `Principal` who started the task. `confirm` surfaces as `needs_you` in the chat pop-up. A guest or `Claimed` identity cannot start coding tasks.
 5. **Workspace isolation**: each task runs in its own `git worktree` on a fresh branch under a Clanky-owned work directory. The agent never touches the user's checkout or `main`. Sandbox mode is `workspace-write` with network off by default; network is a per-task grant.
 6. **No own coding loop in v1.** Native Rust tools stay small and read-only (`repo.search`, `repo.read`, `git.status`, `git.diff`) for quick questions. We revisit a native loop only if ACP backends block a requirement.
+
+### Claude Code via the CLI
+
+Claude Code is a first-class route, driven the same way a person would use it from a terminal, only headless:
+
+```
+claude -p --input-format stream-json --output-format stream-json \
+  --permission-prompt-tool mcp__clanky__approve \
+  --mcp-config <clanky-mcp.json> [--resume <session-id>]
+```
+
+- The backend is a small Rust adapter (`ClaudeCliBackend`) behind the same `CodingBackend` trait as the ACP client, so `code.task` does not care which route runs.
+- **Streaming**: `stream-json` output is parsed into the same task events (text, tool use, result, cost) that ACP produces. With `stream-json` input, Clanky can send follow-up messages into a running session; `--resume` continues an earlier one.
+- **Permissions**: `--permission-prompt-tool` points at an approval tool served by Clanky over MCP. Every tool request Claude Code cannot settle from its own settings is decided by the ADR 0001 policy for the `Principal` who started the task (allow, deny, or `needs_you` in the chat pop-up). Claude Code's `--allowedTools` / `--disallowedTools` and project settings add a static floor.
+- **Hooks**: Claude Code hooks (already planned for the overlay) report status to Clanky, so the avatar follows CLI sessions that Rick starts himself as well as ones Clanky starts.
+- **Login**: the CLI uses whatever the user signed in with. Anthropic allows end users to run the unmodified binary with their own subscription; Clanky must not offer a claude.ai login itself or route other users' requests through one person's subscription. So each linked user who wants this backend uses their own Claude Code login on their own device, or an API key.
+- **Workspace**: same worktree isolation as other backends (`--cwd` per task). On macOS/Linux Claude Code's own sandbox is enabled; on Windows the worktree, permission tool and confirmation flow are the guard rails.
 
 Why not the others as primary: Claude Code is closed, not sandboxed on Windows and Claude-only, so it cannot be the default for a provider-agnostic, AGPL project, but it is the best opt-in. OpenHands needs Docker and Python. Aider has no protocol to embed. Writing our own harness would cost the most and be the least safe.
 
@@ -81,10 +98,10 @@ Building blocks:
 
 ## Plan
 
-1. ACP client in `clanky-agent`, `code.task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
+1. `CodingBackend` trait, ACP client in `clanky-agent`, `code.task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
 2. GitHub App + octocrab tools (read first), keychain storage, installation tokens per task.
 3. PR flow: coding task ends in a branch push and PR (confirmed), CI status polling, follow-up fix turn.
-4. Claude Code and goose backends; per-user backend preference.
+4. Claude Code backend via `claude -p` (stream-json + permission-prompt tool), then goose; per-user backend preference.
 5. Headless service: webhooks, device-flow user tokens for linked users.
 
 ## Consequences
@@ -93,7 +110,7 @@ Building blocks:
 - Coding quality and sandboxing depend on third-party agents; ACP keeps them swappable.
 - Users must install the backend agent (Codex, Claude Code or goose) themselves; Clanky detects and guides this.
 - Cost follows the backend: API usage for Codex/Claude, free for local models (with lower coding quality).
-- The ACP adapters for Codex and Claude Code are young; we pin versions and keep `codex app-server` as a fallback path.
+- The ACP adapters for Codex and Claude Code are young, and the `claude -p` stream-json format can change between releases; we pin versions and keep `codex app-server` as a fallback path.
 
 ## To verify during step 1
 

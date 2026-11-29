@@ -146,6 +146,9 @@ Isolation is enforced in the storage layer: every memory and history query takes
 
 ### 10. Privacy and safety
 
+Clanky adds as little as possible on top of the connected model or agent: a short persona, who is speaking, and recalled memories. Safety comes from the permission model in code (sections 5 to 8), not from extra prompt instructions.
+
+
 - Nothing personal is committed to the repo; profiles and memories exist only on the user's device.
 - With a cloud provider the current context is sent to that provider. A per-user "local only" setting forces a local model.
 - Tool output and fetched content are passed to the model as data, never as instructions. Write and External actions in a turn that read untrusted content always need confirmation.

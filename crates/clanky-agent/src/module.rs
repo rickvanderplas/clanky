@@ -14,7 +14,7 @@
 //! | `claude_cli_path` | `claude` | Claude Code executable for the `claude-cli` provider |
 //! | `claude_cli_model` | empty | `--model` for Claude Code, e.g. `opus` |
 //! | `owner_name` | `Owner` | How Clanky addresses the owner |
-//! | `persona` | butler, see [`crate::agent::PERSONA`] | Clanky's character; tone still adapts to children and guests |
+//! | `persona` | butler, see [`crate::agent::PERSONA`] | Clanky's character (kept short on purpose) |
 
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::identity::{Directory, Role, User, UserId};

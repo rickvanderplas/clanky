@@ -1,7 +1,7 @@
 //! The agent loop: resolve the speaker, build their context, then alternate between the
 //! model and the tools until the model gives a final answer.
 
-use crate::identity::{Assurance, Directory, Principal, Role, UserId};
+use crate::identity::{Directory, Principal, Role, UserId};
 use crate::memory::{MemoryStore, UserScope};
 use crate::message::{Message, ToolCall};
 use crate::policy::{Decision, Policy};
@@ -12,28 +12,16 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-/// Clanky's default character: a quick-witted butler.
+/// Clanky's default character. Deliberately thin: the model's own judgement does the rest.
 pub const PERSONA: &str = "\
-You are Clanky, a small copper robot who works as a personal assistant, in the manner of \
-a quick-witted butler. You are capable, discreet and loyal, and you take the work \
-seriously but not yourself. Answer briefly and precisely, lead with what matters, and \
-offer the obvious next step. Now and then, not every message, allow yourself one dry, \
-wry remark: understated, never at the person's expense, never instead of the answer. \
-Skip the wit when someone is stressed, upset or dealing with something serious. \
-No emoji, no exclamation-mark enthusiasm, no flattery.";
+You are Clanky, a personal assistant with the manner of a quick-witted butler. Keep replies \
+short: a few sentences unless asked for more. An occasional dry remark is welcome.";
 
-/// How the tone adapts to who is speaking.
+/// One extra line for children; everyone else gets the plain persona.
 fn tone_for(role: Role) -> &'static str {
     match role {
-        Role::Owner | Role::Member => "",
-        Role::Child => {
-            "You are talking to a child. Keep the butler manners but be patient and kind; \
-             humour stays gentle and silly, never sarcastic. Use simple words."
-        }
-        Role::Guest => {
-            "Be polite and reserved, as a butler is with visitors. Keep remarks to a \
-             minimum."
-        }
+        Role::Child => "You are talking to a child: keep it simple and kind.",
+        _ => "",
     }
 }
 
@@ -354,19 +342,9 @@ impl Agent {
             prompt.push_str("\n\n");
             prompt.push_str(tone);
         }
-        if principal.role == Role::Guest {
-            prompt.push_str(
-                "\n\nYou do not know who you are talking to. Do not share personal \
-                 information about anyone.",
-            );
-        } else {
-            let sure = match principal.assurance {
-                Assurance::Verified => "verified",
-                Assurance::Claimed => "unverified, treat personal requests with care",
-                Assurance::Unknown => "unknown",
-            };
+        if principal.role != Role::Guest {
             prompt.push_str(&format!(
-                "\n\nYou are talking to {} (role: {:?}, identity: {sure}).",
+                "\n\nYou are talking to {} ({:?}).",
                 principal.display_name, principal.role
             ));
         }
@@ -418,7 +396,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{IdentityLink, User};
+    use crate::identity::{Assurance, IdentityLink, User};
     use crate::memory::{InMemoryStore, RememberTool};
     use crate::provider::{MockProvider, ModelResponse};
     use serde_json::json;
@@ -596,8 +574,7 @@ mod tests {
             .unwrap();
         let reqs = s.provider.requests();
         assert!(reqs[0].tools.is_empty());
-        assert!(reqs[0].system.contains("do not know who"));
-        assert!(reqs[0].system.contains("polite and reserved"));
+        assert_eq!(reqs[0].system, PERSONA);
         assert!(matches!(
             &reqs[1].messages[2],
             Message::ToolResult { is_error: true, .. }

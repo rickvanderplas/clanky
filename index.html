@@ -8,8 +8,10 @@
   </head>
   <body>
     <main id="app">
-      <section data-slot="stage" aria-label="Clanky"></section>
-      <section data-slot="panel"></section>
+      <div class="stage">
+        <div class="badge" aria-hidden="true" hidden>!</div>
+      </div>
+      <div class="bubble-slot"></div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

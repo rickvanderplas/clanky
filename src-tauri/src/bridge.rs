@@ -3,6 +3,7 @@
 
 use crate::AppState;
 use clanky_core::avatar::{AvatarService, AvatarView};
+use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
 use clanky_core::status::{Status, StatusChanged, StatusService};
 use clanky_core::{Kernel, ModuleStatus};
 use serde::Serialize;
@@ -11,6 +12,10 @@ use tauri::{AppHandle, Emitter, State};
 
 /// Event name the UI listens to; payload is an [`AvatarView`].
 pub const AVATAR_VIEW_EVENT: &str = "avatar:view";
+/// Payload is a [`ChatView`].
+pub const CHAT_VIEW_EVENT: &str = "chat:view";
+/// No payload: Clanky wants to talk, the UI nudges and opens the bubble.
+pub const CHAT_NUDGE_EVENT: &str = "chat:nudge";
 
 fn service<T: Send + Sync + 'static>(state: &State<AppState>) -> Result<Arc<T>, String> {
     state
@@ -22,14 +27,22 @@ fn service<T: Send + Sync + 'static>(state: &State<AppState>) -> Result<Arc<T>, 
         .ok_or_else(|| format!("service {} is not running", std::any::type_name::<T>()))
 }
 
-/// Pushes a fresh avatar view to the UI whenever the status changes.
+/// Forwards core events the UI cares about.
 pub fn forward_events(app: &AppHandle, kernel: &Kernel) {
-    let Some(avatar) = kernel.services().get::<AvatarService>() else {
-        return;
-    };
-    let app = app.clone();
-    kernel.events().subscribe::<StatusChanged>(move |e| {
-        let _ = app.emit(AVATAR_VIEW_EVENT, avatar.view_for(e.status));
+    let events = kernel.events();
+    if let Some(avatar) = kernel.services().get::<AvatarService>() {
+        let app = app.clone();
+        events.subscribe::<StatusChanged>(move |e| {
+            let _ = app.emit(AVATAR_VIEW_EVENT, avatar.view_for(e.status));
+        });
+    }
+    let handle = app.clone();
+    events.subscribe::<ChatChanged>(move |e| {
+        let _ = handle.emit(CHAT_VIEW_EVENT, &e.0);
+    });
+    let handle = app.clone();
+    events.subscribe::<ChatNudge>(move |_| {
+        let _ = handle.emit(CHAT_NUDGE_EVENT, ());
     });
 }
 
@@ -79,4 +92,31 @@ pub fn status_set(state: State<AppState>, status: Status) -> Result<(), String> 
 #[tauri::command]
 pub fn avatar_view(state: State<AppState>) -> Result<AvatarView, String> {
     Ok(service::<AvatarService>(&state)?.view())
+}
+
+// --- chat ---
+
+#[tauri::command]
+pub fn chat_view(state: State<AppState>) -> Result<ChatView, String> {
+    Ok(service::<ChatService>(&state)?.view())
+}
+
+/// Returns false when the message was not sent (empty, or Clanky is still answering).
+#[tauri::command]
+pub fn chat_send(state: State<AppState>, text: String) -> Result<bool, String> {
+    Ok(service::<ChatService>(&state)?.send(&text))
+}
+
+#[tauri::command]
+pub fn chat_acknowledge(state: State<AppState>) -> Result<(), String> {
+    service::<ChatService>(&state)?.acknowledge();
+    Ok(())
+}
+
+// --- overlay window ---
+
+/// Resizes the overlay window to its content, keeping Clanky in place.
+#[tauri::command]
+pub fn overlay_fit(window: tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    crate::overlay::fit(&window, width, height).map_err(|e| e.to_string())
 }

@@ -3,6 +3,7 @@
  * viewer. It shares the window frame and controls with settings; see docs/BRAND.md.
  */
 @import "./settings.css";
+@import "./markdown.css";
 
 html,
 body {
@@ -564,6 +565,10 @@ select.field {
 .chat-lines p {
   margin: 0;
   white-space: pre-wrap;
+}
+
+.chat-lines .md p {
+  white-space: normal;
 }
 
 .from-you {

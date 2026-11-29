@@ -89,6 +89,23 @@ fn display_version(version: &str) -> String {
     }
 }
 
+/// Opens a link from a chat message or artifact in the default browser or mail app.
+/// Only web and mail links: anything else in a model's text stays inert.
+#[tauri::command]
+pub fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let lower = url.trim().to_ascii_lowercase();
+    if !["http://", "https://", "mailto:"]
+        .iter()
+        .any(|scheme| lower.starts_with(scheme))
+    {
+        return Err("Only web and mail links can be opened.".into());
+    }
+    app.opener()
+        .open_url(url.trim(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn modules_list(state: State<AppState>) -> Vec<ModuleStatus> {
     state.kernel.lock().unwrap().list()

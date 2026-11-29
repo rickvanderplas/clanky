@@ -193,6 +193,8 @@ export interface CodeOverview {
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  /** Opens an http, https or mailto link in the system's default app. */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   modules: () => invoke<ModuleStatus[]>("modules_list"),
   setStatus: (status: Status) => invoke<void>("status_set", { status }),
   avatarView: () => invoke<AvatarView>("avatar_view"),

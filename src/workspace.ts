@@ -19,6 +19,7 @@ import {
   type TaskState,
   type TestRun,
 } from "./bridge";
+import { renderMarkdown } from "./markdown";
 
 const STATE_LABEL: Record<TaskState, string> = {
   starting: "Starting",
@@ -549,7 +550,11 @@ function renderChat(): void {
         if (run) run.steps = e.steps;
         break;
       case "text":
-        list.append(el("p", { class: "bot agent-text" }, e.text.trim()));
+        {
+          const reply = renderMarkdown(e.text.trim());
+          reply.classList.add("bot", "agent-text");
+          list.append(reply);
+        }
         break;
       case "permission": {
         const a = answered.get(e.request.id);

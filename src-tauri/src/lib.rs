@@ -97,6 +97,7 @@ pub(crate) fn apply_preferences(
 pub fn run() {
     #[allow(unused_mut)]
     let mut app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -130,6 +131,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             bridge::app_info,
+            bridge::open_link,
             bridge::modules_list,
             bridge::status_set,
             bridge::avatar_view,

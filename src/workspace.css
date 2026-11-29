@@ -1,5 +1,6 @@
 /* The workspace window. Copper glass, see docs/BRAND.md and the Workspace design board. */
 @import "./tokens.css";
+@import "./markdown.css";
 
 html,
 body {
@@ -739,7 +740,6 @@ aside {
 }
 
 .agent-text {
-  white-space: pre-wrap;
   color: #d6c9bc;
 }
 

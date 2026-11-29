@@ -3,6 +3,7 @@
  * you type back; the conversation itself lives in `clanky-core`.
  */
 import { api, type ChatView } from "./bridge";
+import { renderMarkdown } from "./markdown";
 
 const SCREW_A = `<svg aria-hidden="true" class="screw screw-top" width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.5"/><path d="M2.4 7.6 L7.6 2.4"/></svg>`;
 const SCREW_B = `<svg aria-hidden="true" class="screw screw-bottom" width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.5"/><path d="M2.4 2.4 L7.6 7.6"/></svg>`;
@@ -122,9 +123,15 @@ export class Bubble {
         : "is listening";
 
     const nodes = messages.map((m) => {
-      const el = document.createElement(m.author === "you" ? "div" : "p");
-      el.className = m.author === "you" ? "msg you" : "msg clanky";
-      el.textContent = m.text;
+      let el: HTMLElement;
+      if (m.author === "you") {
+        el = document.createElement("div");
+        el.className = "msg you";
+        el.textContent = m.text;
+      } else {
+        el = renderMarkdown(m.text);
+        el.classList.add("msg", "clanky");
+      }
       if (!this.seen.has(m.id)) el.classList.add("msg-in");
       return el;
     });

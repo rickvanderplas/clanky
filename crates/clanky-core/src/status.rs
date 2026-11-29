@@ -103,7 +103,11 @@ impl StatusService {
         Self {
             events,
             transient,
-            state: Arc::new(Mutex::new(State { current: Status::Idle, base: Status::Idle, generation: 0 })),
+            state: Arc::new(Mutex::new(State {
+                current: Status::Idle,
+                base: Status::Idle,
+                generation: 0,
+            })),
         }
     }
 
@@ -136,7 +140,10 @@ impl StatusService {
                     (st.generation == generation && st.current != st.base).then(|| {
                         let base = st.base;
                         let previous = std::mem::replace(&mut st.current, base);
-                        StatusChanged { status: st.current, previous }
+                        StatusChanged {
+                            status: st.current,
+                            previous,
+                        }
                     })
                 };
                 if let Some(c) = change {
@@ -158,7 +165,10 @@ impl Module for StatusModule {
     }
     fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
         let ms = ctx.settings.get("transient_ms", 3000u64);
-        ctx.provide(Arc::new(StatusService::new(ctx.events.clone(), Duration::from_millis(ms))))
+        ctx.provide(Arc::new(StatusService::new(
+            ctx.events.clone(),
+            Duration::from_millis(ms),
+        )))
     }
 }
 
@@ -187,7 +197,10 @@ mod tests {
         assert_eq!(svc.current(), Status::Done);
         std::thread::sleep(Duration::from_millis(120));
         assert_eq!(svc.current(), Status::Thinking);
-        assert_eq!(*seen.lock().unwrap(), [Status::Thinking, Status::Done, Status::Thinking]);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [Status::Thinking, Status::Done, Status::Thinking]
+        );
     }
 
     #[test]

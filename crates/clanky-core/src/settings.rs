@@ -33,7 +33,10 @@ impl FileStore {
 
     fn path(&self, ns: &str) -> io::Result<PathBuf> {
         if !valid_namespace(ns) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("invalid namespace: {ns}")));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid namespace: {ns}"),
+            ));
         }
         Ok(self.dir.join(format!("{ns}.json")))
     }
@@ -71,11 +74,20 @@ pub struct MemoryStore {
 
 impl SettingsStore for MemoryStore {
     fn load(&self, ns: &str) -> io::Result<Map<String, Value>> {
-        Ok(self.data.lock().unwrap().get(ns).cloned().unwrap_or_default())
+        Ok(self
+            .data
+            .lock()
+            .unwrap()
+            .get(ns)
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn save(&self, ns: &str, data: &Map<String, Value>) -> io::Result<()> {
-        self.data.lock().unwrap().insert(ns.to_string(), data.clone());
+        self.data
+            .lock()
+            .unwrap()
+            .insert(ns.to_string(), data.clone());
         Ok(())
     }
 }
@@ -91,7 +103,11 @@ pub struct Settings {
 impl Settings {
     pub fn load(namespace: &str, store: Arc<dyn SettingsStore>) -> io::Result<Self> {
         let data = store.load(namespace)?;
-        Ok(Self { namespace: namespace.to_string(), store, data: Arc::new(Mutex::new(data)) })
+        Ok(Self {
+            namespace: namespace.to_string(),
+            store,
+            data: Arc::new(Mutex::new(data)),
+        })
     }
 
     /// Returns the stored value, or `default` when it is missing or has the wrong type.
@@ -108,7 +124,10 @@ impl Settings {
     pub fn set<T: Serialize>(&self, key: &str, value: T) -> io::Result<()> {
         let snapshot = {
             let mut data = self.data.lock().unwrap();
-            data.insert(key.to_string(), serde_json::to_value(value).map_err(io::Error::other)?);
+            data.insert(
+                key.to_string(),
+                serde_json::to_value(value).map_err(io::Error::other)?,
+            );
             data.clone()
         };
         self.store.save(&self.namespace, &snapshot)

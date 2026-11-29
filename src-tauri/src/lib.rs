@@ -33,7 +33,12 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
 
     for m in kernel.list() {
         if m.state != clanky_core::ModuleState::Running {
-            eprintln!("[clanky] module {}: {:?} {}", m.id, m.state, m.reason.unwrap_or_default());
+            eprintln!(
+                "[clanky] module {}: {:?} {}",
+                m.id,
+                m.state,
+                m.reason.unwrap_or_default()
+            );
         }
     }
     Ok(kernel)
@@ -45,7 +50,9 @@ pub fn run() {
         .setup(|app| {
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
-            app.manage(AppState { kernel: Mutex::new(kernel) });
+            app.manage(AppState {
+                kernel: Mutex::new(kernel),
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

@@ -24,7 +24,9 @@ fn service<T: Send + Sync + 'static>(state: &State<AppState>) -> Result<Arc<T>, 
 
 /// Pushes a fresh avatar view to the UI whenever the status changes.
 pub fn forward_events(app: &AppHandle, kernel: &Kernel) {
-    let Some(avatar) = kernel.services().get::<AvatarService>() else { return };
+    let Some(avatar) = kernel.services().get::<AvatarService>() else {
+        return;
+    };
     let app = app.clone();
     kernel.events().subscribe::<StatusChanged>(move |e| {
         let _ = app.emit(AVATAR_VIEW_EVENT, avatar.view_for(e.status));
@@ -43,7 +45,11 @@ pub struct AppInfo {
 #[tauri::command]
 pub fn app_info(app: AppHandle) -> AppInfo {
     let pkg = app.package_info();
-    AppInfo { name: pkg.name.clone(), version: pkg.version.to_string(), os: std::env::consts::OS }
+    AppInfo {
+        name: pkg.name.clone(),
+        version: pkg.version.to_string(),
+        os: std::env::consts::OS,
+    }
 }
 
 #[tauri::command]

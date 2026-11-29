@@ -35,7 +35,11 @@ impl EventBus {
                 handler(e);
             }
         });
-        inner.handlers.entry(TypeId::of::<E>()).or_default().push((id, wrapped));
+        inner
+            .handlers
+            .entry(TypeId::of::<E>())
+            .or_default()
+            .push((id, wrapped));
         Subscription(TypeId::of::<E>(), id)
     }
 

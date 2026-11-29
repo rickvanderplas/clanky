@@ -83,7 +83,12 @@ impl Kernel {
         }
         self.status.insert(
             id,
-            ModuleStatus { id, name: module.name(), state: ModuleState::Registered, reason: None },
+            ModuleStatus {
+                id,
+                name: module.name(),
+                state: ModuleState::Registered,
+                reason: None,
+            },
         );
         self.modules.push(Box::new(module));
         Ok(self)
@@ -91,14 +96,21 @@ impl Kernel {
 
     /// Status of every registered module, in registration order.
     pub fn list(&self) -> Vec<ModuleStatus> {
-        self.modules.iter().map(|m| self.status[m.id()].clone()).collect()
+        self.modules
+            .iter()
+            .map(|m| self.status[m.id()].clone())
+            .collect()
     }
 
     /// Topological order of module indices. Errors on a cycle; missing dependencies
     /// are handled in [`Kernel::start`].
     pub fn resolve_order(&self) -> Result<Vec<usize>, String> {
-        let index: HashMap<&str, usize> =
-            self.modules.iter().enumerate().map(|(i, m)| (m.id(), i)).collect();
+        let index: HashMap<&str, usize> = self
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id(), i))
+            .collect();
         let mut order = Vec::new();
         let mut done = HashSet::new();
         let mut visiting = Vec::new();
@@ -115,8 +127,11 @@ impl Kernel {
                 return Ok(());
             }
             if let Some(pos) = visiting.iter().position(|&v| v == i) {
-                let cycle: Vec<&str> =
-                    visiting[pos..].iter().chain([&i]).map(|&v| modules[v].id()).collect();
+                let cycle: Vec<&str> = visiting[pos..]
+                    .iter()
+                    .chain([&i])
+                    .map(|&v| modules[v].id())
+                    .collect();
                 return Err(format!("circular dependency: {}", cycle.join(" -> ")));
             }
             visiting.push(i);
@@ -132,7 +147,14 @@ impl Kernel {
         }
 
         for i in 0..self.modules.len() {
-            visit(i, &self.modules, &index, &mut done, &mut visiting, &mut order)?;
+            visit(
+                i,
+                &self.modules,
+                &index,
+                &mut done,
+                &mut visiting,
+                &mut order,
+            )?;
         }
         Ok(order)
     }
@@ -164,10 +186,16 @@ impl Kernel {
                     continue;
                 }
             };
-            let ctx = Context { id, events: self.events.clone(), services: self.services.clone(), settings };
+            let ctx = Context {
+                id,
+                events: self.events.clone(),
+                services: self.services.clone(),
+                settings,
+            };
             let module = &mut self.modules[i];
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| module.setup(&ctx)))
-                .unwrap_or_else(|_| Err("setup panicked".into()));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| module.setup(&ctx)))
+                    .unwrap_or_else(|_| Err("setup panicked".into()));
             match result {
                 Ok(()) => {
                     self.contexts.insert(id, ctx);
@@ -180,17 +208,22 @@ impl Kernel {
                 }
             }
         }
-        self.events.publish(KernelReady { modules: self.started.clone() });
+        self.events.publish(KernelReady {
+            modules: self.started.clone(),
+        });
         Ok(())
     }
 
     /// Tears down running modules in reverse start order.
     pub fn stop(&mut self) {
         for id in std::mem::take(&mut self.started).into_iter().rev() {
-            if let (Some(module), Some(ctx)) =
-                (self.modules.iter_mut().find(|m| m.id() == id), self.contexts.remove(id))
-            {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| module.teardown(&ctx)));
+            if let (Some(module), Some(ctx)) = (
+                self.modules.iter_mut().find(|m| m.id() == id),
+                self.contexts.remove(id),
+            ) {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    module.teardown(&ctx)
+                }));
             }
             self.services.remove_owned_by(id);
             self.set_state(id, ModuleState::Stopped, None);
@@ -243,16 +276,31 @@ mod tests {
             Ok(())
         }
         fn teardown(&mut self, _ctx: &Context) {
-            self.log.lock().unwrap().push(format!("teardown {}", self.id));
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("teardown {}", self.id));
         }
     }
 
     fn kernel() -> (Kernel, Arc<Mutex<Vec<String>>>) {
-        (Kernel::new(Arc::new(MemoryStore::default())), Arc::default())
+        (
+            Kernel::new(Arc::new(MemoryStore::default())),
+            Arc::default(),
+        )
     }
 
-    fn m(id: &'static str, deps: &'static [&'static str], log: &Arc<Mutex<Vec<String>>>) -> TestModule {
-        TestModule { id, deps, fail: false, log: log.clone() }
+    fn m(
+        id: &'static str,
+        deps: &'static [&'static str],
+        log: &Arc<Mutex<Vec<String>>>,
+    ) -> TestModule {
+        TestModule {
+            id,
+            deps,
+            fail: false,
+            log: log.clone(),
+        }
     }
 
     fn states(k: &Kernel) -> Vec<(&'static str, ModuleState)> {
@@ -269,7 +317,14 @@ mod tests {
         k.stop();
         assert_eq!(
             *log.lock().unwrap(),
-            ["setup a", "setup b", "setup c", "teardown c", "teardown b", "teardown a"]
+            [
+                "setup a",
+                "setup b",
+                "setup c",
+                "teardown c",
+                "teardown b",
+                "teardown a"
+            ]
         );
     }
 
@@ -286,7 +341,13 @@ mod tests {
     #[test]
     fn isolates_failures_and_skips_dependents() {
         let (mut k, log) = kernel();
-        k.register(TestModule { id: "broken", deps: &[], fail: true, log: log.clone() }).unwrap();
+        k.register(TestModule {
+            id: "broken",
+            deps: &[],
+            fail: true,
+            log: log.clone(),
+        })
+        .unwrap();
         k.register(m("child", &["broken"], &log)).unwrap();
         k.register(m("other", &[], &log)).unwrap();
         k.register(m("orphan", &["missing"], &log)).unwrap();

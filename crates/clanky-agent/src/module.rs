@@ -39,6 +39,19 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
+/// Settings that are the same on every device (ADR 0004). The local model server and
+/// the Claude Code path stay per device, because they point at this machine.
+const SHARED_SETTINGS: &[&str] = &[
+    "provider",
+    "anthropic_model",
+    "effort",
+    "claude_cli_model",
+    "owner_name",
+    "persona",
+    "threads_per_project",
+    "threads_total",
+];
+
 /// Channels that run on this machine; a message without a speaker there is the local user.
 pub const LOCAL_CHANNELS: &[&str] = &["desktop"];
 
@@ -557,6 +570,7 @@ impl Module for AgentModule {
     }
 
     fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
+        ctx.settings.share(SHARED_SETTINGS);
         let owner_name: String = ctx.settings.get("owner_name", "Owner".to_string());
         let directory = Arc::new(Directory::with_owner(
             User {

@@ -47,8 +47,17 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     let pkg = app.package_info();
     AppInfo {
         name: pkg.name.clone(),
-        version: pkg.version.to_string(),
+        version: display_version(&pkg.version.to_string()),
         os: std::env::consts::OS,
+    }
+}
+
+/// Dev builds show `<version>-dev+<commit>`; release builds the plain version.
+fn display_version(version: &str) -> String {
+    if env!("CLANKY_CHANNEL") == "release" {
+        version.to_string()
+    } else {
+        format!("{version}-dev+{}", env!("CLANKY_BUILD"))
     }
 }
 

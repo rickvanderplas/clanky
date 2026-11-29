@@ -1,29 +1,27 @@
 name: Release
 
-# Push a tag like v0.1.0 to build installers for all platforms and attach them
-# to a draft GitHub Release. Review the draft, then publish it by hand.
+# Not in use yet: until 1.0.0 every build is a dev build from the CI workflow.
 #
-# Running it manually, or on a pull request that changes this file or the
-# bundle config, builds the installers as workflow artifacts without a release.
+# Push a tag like v1.0.0 to build installers for all platforms and attach them
+# to a draft GitHub Release. Review the draft, then publish it by hand.
+# Running it manually builds the installers as workflow artifacts only.
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - src-tauri/tauri.conf.json
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
+  # Shows the plain version in the app instead of <version>-dev+<commit>.
+  CLANKY_RELEASE: "1"
 
 jobs:
   bundle:

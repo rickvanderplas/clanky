@@ -58,17 +58,15 @@ Sprites and their manifest live in [`assets/sprites/clanky`](assets/sprites/clan
 
 ## CI and releases
 
-- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `cargo fmt`, Clippy (warnings are errors), tests and an app build on Linux, Windows and macOS.
-- **Release** (`.github/workflows/release.yml`) builds installers for all three platforms and attaches them to a draft GitHub Release. To ship a version:
-  1. Bump `version` in `src-tauri/tauri.conf.json` (the tag must match it).
-  2. Push a tag: `git tag v0.1.0 && git push origin v0.1.0`.
-  3. Review the draft release on GitHub and publish it.
+Until 1.0.0 every build is a **dev build**, versioned by commit: the app shows `0.1.0-dev+<commit>`.
 
-  Outputs: `.dmg` (universal, Apple Silicon and Intel), `.msi` and `.exe` (Windows), `.AppImage`, `.deb` and `.rpm` (Linux). Running the workflow by hand builds the same installers as workflow artifacts without a release.
+- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `cargo fmt`, Clippy (warnings are errors), tests, and installers for Linux, Windows and macOS.
+- **Dev builds**: open the run under [Actions](../../actions/workflows/ci.yml) and download an artifact named `clanky-dev-<commit>-<os>`. Windows has a setup `.exe` and an `.msi`, macOS a `.dmg` (unsigned: right-click, Open), Linux an `.AppImage` and a `.deb`. Artifacts are kept for 30 days.
+- **Release** (`.github/workflows/release.yml`) is not in use yet. From 1.0.0 on, pushing a tag such as `v1.0.0` (matching `version` in `src-tauri/tauri.conf.json`) builds installers for all three platforms into a draft GitHub Release to review and publish.
 
 ### Code signing (optional)
 
-Builds are unsigned until these repository secrets are set. macOS then signs, and notarizes when the Apple ID secrets are present too:
+Release builds are unsigned until these repository secrets are set. macOS then signs, and notarizes when the Apple ID secrets are present too:
 
 | Secret | Contents |
 | --- | --- |

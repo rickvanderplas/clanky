@@ -40,10 +40,10 @@ Protocols:
    - **Codex** (default): open source, Rust, native sandbox on all three desktop OSes including Windows, works with local models. Via `codex-acp`; `codex app-server` is the fallback if ACP misses something we need.
    - **Claude Code** (opt-in): driven directly through its own headless CLI, using the user's own installed, unmodified Claude Code and the user's own login (subscription or API key). Clanky never ships or patches the binary. See "Claude Code via the CLI" below. `claude-agent-acp` is a secondary route if we want one ACP code path for everything.
    - **goose**: fully open fallback, and the route for local-only users.
-3. The Clanky agent loop exposes one high-level tool, `code.task { repo, goal, backend? }` (effect `Write`), plus `code.status` / `code.cancel`. The coding agent gets the detailed work; Clanky keeps the conversation, memory and permissions.
+3. The Clanky agent loop exposes one high-level tool (tool names follow ADR 0001: `<module>_<action>`, `[a-z0-9_-]`), `code_task { repo, goal, backend? }` (effect `Write`), plus `code_status` / `code_cancel`. The coding agent gets the detailed work; Clanky keeps the conversation, memory and permissions.
 4. **ACP permission requests map onto ADR 0001 policy.** Every request from the coding agent (write file, run command, network) is checked with the `Principal` who started the task. `confirm` surfaces as `needs_you` in the chat pop-up. A guest or `Claimed` identity cannot start coding tasks.
 5. **Workspace isolation**: each task runs in its own `git worktree` on a fresh branch under a Clanky-owned work directory. The agent never touches the user's checkout or `main`. Sandbox mode is `workspace-write` with network off by default; network is a per-task grant.
-6. **No own coding loop in v1.** Native Rust tools stay small and read-only (`repo.search`, `repo.read`, `git.status`, `git.diff`) for quick questions. We revisit a native loop only if ACP backends block a requirement.
+6. **No own coding loop in v1.** Native Rust tools stay small and read-only (`repo_search`, `repo_read`, `git_status`, `git_diff`) for quick questions. We revisit a native loop only if ACP backends block a requirement.
 
 ### Claude Code via the CLI
 
@@ -55,9 +55,9 @@ claude -p --input-format stream-json --output-format stream-json \
   --mcp-config <clanky-mcp.json> [--resume <session-id>]
 ```
 
-- The backend is a small Rust adapter (`ClaudeCliBackend`) behind the same `CodingBackend` trait as the ACP client, so `code.task` does not care which route runs.
+- The backend is a small Rust adapter (`ClaudeCliBackend`) behind the same `CodingBackend` trait as the ACP client, so `code_task` does not care which route runs.
 - **Streaming**: `stream-json` output is parsed into the same task events (text, tool use, result, cost) that ACP produces. With `stream-json` input, Clanky can send follow-up messages into a running session; `--resume` continues an earlier one.
-- **Permissions**: `--permission-prompt-tool` points at an approval tool served by Clanky over MCP. Every tool request Claude Code cannot settle from its own settings is decided by the ADR 0001 policy for the `Principal` who started the task (allow, deny, or `needs_you` in the chat pop-up). Claude Code's `--allowedTools` / `--disallowedTools` and project settings add a static floor.
+- **Permissions**: `--permission-prompt-tool` points at an approval tool served by Clanky over MCP. That MCP server is generic over the `ToolRegistry`, so it can also expose Clanky's own tools to any MCP client. Every tool request Claude Code cannot settle from its own settings is decided by the ADR 0001 policy for the `Principal` who started the task (allow, deny, or `needs_you` in the chat pop-up). Claude Code's `--allowedTools` / `--disallowedTools` and project settings add a static floor.
 - **Hooks**: Claude Code hooks (already planned for the overlay) report status to Clanky, so the avatar follows CLI sessions that Rick starts himself as well as ones Clanky starts.
 - **Login**: the CLI uses whatever the user signed in with. Anthropic allows end users to run the unmodified binary with their own subscription; Clanky must not offer a claude.ai login itself or route other users' requests through one person's subscription. So each linked user who wants this backend uses their own Claude Code login on their own device, or an API key.
 - **Workspace**: same worktree isolation as other backends (`--cwd` per task). On macOS/Linux Claude Code's own sandbox is enabled; on Windows the worktree, permission tool and confirmation flow are the guard rails.
@@ -88,9 +88,9 @@ Building blocks:
    - *User-to-server token* via device flow: when a linked user wants work attributed to themselves. Stored per user in the keychain, refreshed automatically.
    A fine-grained PAT is accepted as a stopgap during development only.
 3. **Tools** (octocrab), each with an effect:
-   - `Read`: `github.repo.read`, `github.pr.read`, `github.checks.read`, `github.issues.read`.
-   - `External`: `github.branch.push`, `github.pr.create`, `github.comment` (confirm by default, per ADR 0001).
-   - `Sensitive`: `github.pr.merge`, repository settings (owner only, always confirm).
+   - `Read`: `github_repo_read`, `github_pr_read`, `github_checks_read`, `github_issues_read`.
+   - `External`: `github_branch_push`, `github_pr_create`, `github_comment` (confirm by default, per ADR 0001).
+   - `Sensitive`: `github_pr_merge`, repository settings (owner only, always confirm).
    Only users linked to a GitHub identity get GitHub tools; guests get none.
 4. **Tokens never reach a model.** Coding agents get a short-lived installation token scoped to the one repository, injected into the child process environment (`GH_TOKEN`) or into their GitHub MCP server config, and revoked when the task ends.
 5. **Guard rails** independent of the model: Clanky only pushes to branches it created (named per the repo's convention, e.g. `feat/...`), never force-pushes to branches it did not create, never pushes to `main`. Branch protection on `main` remains the final check.
@@ -98,7 +98,7 @@ Building blocks:
 
 ## Plan
 
-1. `CodingBackend` trait, ACP client in `clanky-agent`, `code.task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
+1. `CodingBackend` trait, ACP client in `clanky-agent`, `code_task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
 2. GitHub App + octocrab tools (read first), keychain storage, installation tokens per task.
 3. PR flow: coding task ends in a branch push and PR (confirmed), CI status polling, follow-up fix turn.
 4. Claude Code backend via `claude -p` (stream-json + permission-prompt tool), then goose; per-user backend preference.

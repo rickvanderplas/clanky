@@ -6,6 +6,7 @@
 //! dependencies, so the same core can later back an iOS app.
 
 pub mod avatar;
+pub mod chat;
 pub mod events;
 pub mod kernel;
 pub mod module;

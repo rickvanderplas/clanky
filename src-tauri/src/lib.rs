@@ -2,8 +2,11 @@
 //! through commands and forwards core events. All app logic lives in Rust; the web UI only draws.
 
 mod bridge;
+mod overlay;
+mod tray;
 
 use clanky_core::avatar::AvatarModule;
+use clanky_core::chat::ChatModule;
 use clanky_core::status::StatusModule;
 use clanky_core::{FileStore, Kernel};
 use std::sync::{Arc, Mutex};
@@ -29,6 +32,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
 
     kernel.register(StatusModule)?;
     kernel.register(AvatarModule::new(manifest, "sprites/clanky/"))?;
+    kernel.register(ChatModule::default())?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -53,6 +57,11 @@ pub fn run() {
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
             });
+            if let Some(win) = overlay::window(app.handle()) {
+                overlay::place_default(&win)?;
+                win.show()?;
+            }
+            tray::create(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -60,6 +69,10 @@ pub fn run() {
             bridge::modules_list,
             bridge::status_set,
             bridge::avatar_view,
+            bridge::chat_view,
+            bridge::chat_send,
+            bridge::chat_acknowledge,
+            bridge::overlay_fit,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

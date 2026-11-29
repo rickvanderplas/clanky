@@ -9,7 +9,6 @@ const SIZE = 96;
 export class Avatar {
   readonly element = document.createElement("div");
   private canvas = document.createElement("canvas");
-  private label = document.createElement("div");
   private ctx: CanvasRenderingContext2D;
   private images = new Map<string, Promise<HTMLImageElement>>();
   private view: AvatarView | undefined;
@@ -23,14 +22,13 @@ export class Avatar {
     this.canvas.width = SIZE;
     this.canvas.height = SIZE;
     this.ctx = this.canvas.getContext("2d")!;
-    this.label.className = "clanky-label";
-    this.element.append(this.canvas, this.label);
+    this.element.className = "avatar";
+    this.element.append(this.canvas);
     document.addEventListener("visibilitychange", () => (document.hidden ? cancelAnimationFrame(this.raf) : this.tick()));
   }
 
   async show(view: AvatarView): Promise<void> {
     this.view = view;
-    this.label.textContent = view.label;
     this.image = view.sprite ? await this.load(view.sprite.src).catch(() => undefined) : undefined;
     if (this.view !== view) return; // a newer view arrived while loading
     if (view.sprite) {

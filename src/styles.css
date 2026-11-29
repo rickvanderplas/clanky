@@ -1,20 +1,469 @@
+/* Copper glass, see docs/BRAND.md. */
 :root {
-  color-scheme: light dark;
-  --bg: #f4f1ea;
-  --fg: #1d1b18;
-  --muted: #6b655c;
-  --accent: #b5652b;
-  font-family: system-ui, sans-serif;
+  --anthracite: #2e2826;
+  --anthracite-deep: #221e1c;
+  --copper: #c67b4b;
+  --copper-hover: #d38a5a;
+  --copper-light: #e3a27a;
+  --copper-ink: #22140c;
+  --cream: #efe6d2;
+  --muted: #c2b3a6;
+  --placeholder: #a89888;
+  --hover: #463a33;
+  /*
+   * The overlay window is transparent, and CSS backdrop blur cannot reach the desktop
+   * behind a window (on any OS). So the bubble uses a denser tint instead of blur to stay
+   * readable over busy windows.
+   */
+  --bubble-tint: rgba(46, 40, 37, 0.9);
+  font-family: "Schibsted Grotesk", system-ui, sans-serif;
+  color-scheme: dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #1a1816; --fg: #ece7df; --muted: #9a938a; }
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: var(--cream);
+  user-select: none;
+  -webkit-user-select: none;
 }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
-#app { display: grid; grid-template-rows: auto 1fr; gap: 12px; padding: 16px; box-sizing: border-box; min-height: 100%; }
-[data-slot="stage"] { display: grid; place-items: center; min-height: 120px; }
-[data-slot="panel"] { display: flex; flex-direction: column; gap: 12px; }
-.clanky-sprite { image-rendering: pixelated; width: 96px; height: 96px; }
-.clanky-label { font-size: 13px; color: var(--muted); text-align: center; min-height: 1.2em; }
-.devtools { display: flex; flex-wrap: wrap; gap: 6px; }
-.devtools button { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--muted); background: transparent; color: var(--fg); cursor: pointer; }
-.devtools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+#app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+button:focus-visible,
+input:focus-visible,
+.avatar:focus-visible {
+  outline: 2px solid var(--copper-light);
+  outline-offset: 2px;
+}
+
+/* --- Clanky --- */
+
+/* Must match COLLAPSED in main.ts and overlay::COLLAPSED in Rust. */
+.stage {
+  position: relative;
+  flex-shrink: 0;
+  width: 168px;
+  height: 152px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  box-sizing: border-box;
+  /* Room above Clanky for the hop and the badge. */
+  padding-bottom: 4px;
+}
+
+.avatar {
+  width: 96px;
+  height: 96px;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.clanky-sprite {
+  display: block;
+  width: 96px;
+  height: 96px;
+}
+
+.badge {
+  position: absolute;
+  top: 38px;
+  right: 30px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--copper);
+  color: var(--copper-ink);
+  font: 17px/24px "Young Serif", serif;
+  text-align: center;
+  animation: badge 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.stage.hop .avatar {
+  animation: hop 0.9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+@keyframes hop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes badge {
+  0%,
+  100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+/* --- Bubble --- */
+
+.bubble {
+  position: relative;
+  width: 364px;
+  /* The bubble starts about 20px under Clanky's feet; the tail fills the gap. */
+  margin-top: 16px;
+  transform-origin: 50% 0;
+}
+
+.bubble.pop-in {
+  animation: pop-in 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+
+.bubble.pop-out {
+  animation: pop-out 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.55);
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.8);
+  }
+}
+
+.glass {
+  background: var(--bubble-tint);
+}
+
+.rim {
+  border: 1px solid rgba(214, 140, 96, 0.6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    0 18px 44px rgba(8, 10, 14, 0.5);
+}
+
+.tail-fill {
+  position: absolute;
+  top: -16px;
+  left: 168px;
+  width: 28px;
+  height: 18px;
+  clip-path: path("M0 17 C 8 15, 12 9, 14 0 C 16 9, 20 15, 28 17 Z");
+}
+
+.tail-line {
+  position: absolute;
+  top: -16px;
+  left: 168px;
+  overflow: visible;
+}
+
+.tail-line path {
+  fill: none;
+  stroke: rgba(214, 140, 96, 0.75);
+  stroke-width: 1.2;
+}
+
+.panel {
+  position: relative;
+  border-radius: 16px;
+}
+
+.sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+  pointer-events: none;
+  background:
+    radial-gradient(130% 70% at 18% -10%, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0) 55%),
+    radial-gradient(90% 80% at 100% 110%, rgba(198, 123, 75, 0.3), rgba(198, 123, 75, 0) 65%);
+}
+
+.screw {
+  position: absolute;
+  left: 9px;
+}
+
+.screw circle {
+  fill: rgba(214, 140, 96, 0.55);
+}
+
+.screw path {
+  stroke: rgba(30, 24, 20, 0.9);
+  stroke-width: 1.4;
+}
+
+.screw-top {
+  top: 9px;
+}
+
+.screw-bottom {
+  bottom: 9px;
+}
+
+header {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 6px 2px 24px;
+}
+
+.name {
+  font-family: "Young Serif", serif;
+  font-size: 20px;
+  color: var(--copper-light);
+}
+
+.state {
+  flex-grow: 1;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.close {
+  align-self: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+}
+
+.close:hover {
+  color: var(--cream);
+}
+
+.log {
+  position: relative;
+  max-height: 240px;
+  min-height: 24px;
+  overflow-y: auto;
+  padding: 4px 24px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(239, 230, 210, 0.25) transparent;
+}
+
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.msg {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg.clanky {
+  max-width: 94%;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.msg.you {
+  align-self: flex-end;
+  max-width: 80%;
+  padding: 8px 12px;
+  border-radius: 8px 8px 2px 8px;
+  background: var(--cream);
+  color: var(--anthracite);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.msg-in {
+  animation: msg-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.thinking {
+  margin: 0;
+  font-size: 15px;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.thinking::after {
+  content: "";
+  animation: ellipsis 1.2s steps(4) infinite;
+}
+
+@keyframes ellipsis {
+  0% {
+    content: "";
+  }
+  25% {
+    content: ".";
+  }
+  50% {
+    content: "..";
+  }
+  75% {
+    content: "...";
+  }
+}
+
+.chips {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 24px 14px;
+}
+
+.chips[hidden] {
+  display: none;
+}
+
+.chip {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(239, 230, 210, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--cream);
+  font: 500 14px "Schibsted Grotesk", sans-serif;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: var(--hover);
+  border-color: var(--copper);
+}
+
+.well {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 8px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 11px;
+  background: rgba(18, 14, 12, 0.42);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.35),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.well input {
+  flex-grow: 1;
+  min-width: 0;
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cream);
+  font: 15px "Schibsted Grotesk", sans-serif;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.well input:focus {
+  outline: none;
+}
+
+.well input::placeholder {
+  color: var(--placeholder);
+}
+
+.send {
+  height: 40px;
+  padding: 0 16px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--copper);
+  color: var(--copper-ink);
+  font: 600 14px "Schibsted Grotesk", sans-serif;
+  cursor: pointer;
+}
+
+.send:hover {
+  background: var(--copper-hover);
+}
+
+.send:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --bubble-tint: var(--anthracite);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage.hop .avatar,
+  .badge,
+  .msg-in {
+    animation: none;
+  }
+  .bubble.pop-in {
+    animation: fade-in 0.2s ease-out both;
+  }
+  .bubble.pop-out {
+    animation: fade-out 0.15s ease-in both;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}

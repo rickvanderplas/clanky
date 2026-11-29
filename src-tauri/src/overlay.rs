@@ -11,7 +11,9 @@ use clanky_core::preferences::{Placement, Point, Preferences, PreferencesService
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
+use tauri::{
+    Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+};
 
 pub const LABEL: &str = "main";
 
@@ -146,6 +148,10 @@ pub fn set_hit_regions(regions: Vec<Rect>) {
     *HIT_REGIONS.lock().unwrap() = regions;
 }
 
+/// Event for the page: `true` when the cursor is over Clanky or the bubble, `false` when
+/// it leaves them.
+pub const HOVER_EVENT: &str = "overlay:hover";
+
 /// Lets clicks pass through the window wherever the cursor is not over Clanky or the
 /// bubble. The OS can't do this for a transparent window by itself, so the cursor is
 /// checked a few times per second.
@@ -176,6 +182,8 @@ pub fn watch_cursor(win: &WebviewWindow) {
             let ignore = !over;
             if ignoring != Some(ignore) && win.set_ignore_cursor_events(ignore).is_ok() {
                 ignoring = Some(ignore);
+                // The page can't see the cursor leave once clicks pass through, so tell it.
+                let _ = win.emit(HOVER_EVENT, over);
             }
         }
     });

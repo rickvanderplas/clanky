@@ -7,9 +7,10 @@
 
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 use crate::message::Message;
+use crate::module::background_command;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 pub const ID: &str = "claude-cli";
 
@@ -159,7 +160,7 @@ impl ModelProvider for ClaudeCliProvider {
         req: &ModelRequest,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<ModelResponse, ProviderError> {
-        let mut child = Command::new(&self.config.program)
+        let mut child = background_command(&self.config.program)
             .args(self.args(&req.system))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

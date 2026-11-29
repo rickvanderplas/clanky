@@ -377,10 +377,6 @@ async function boot() {
     content.replaceChildren(...body);
   }
 
-  // Back from signing in to Claude Code in the terminal: check again.
-  await win.onFocusChanged(({ payload: focused }) => {
-    if (focused && section === "connections") void connect(api.refreshConnections);
-  });
   await api.onPrefs((p) => {
     prefs = p;
     void render();

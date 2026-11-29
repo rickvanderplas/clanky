@@ -201,10 +201,16 @@ async function boot() {
 
   async function open(id: number, next: View = { kind: "project" }) {
     await commitDelete();
-    current = await api.project(id);
+    try {
+      current = await api.project(id);
+      error = "";
+    } catch (e) {
+      // Keep the list on screen, so one project that fails to open hides nothing else.
+      current = null;
+      error = `Couldn't open this project: ${String(e)}`;
+    }
     dividerAt = seen.get(id);
     view = next;
-    error = "";
     await render();
   }
 
@@ -991,6 +997,7 @@ async function boot() {
         el(
           "div",
           { class: "page" },
+          error && el("p", { class: "error", role: "alert" }, error),
           el(
             "div",
             { class: "page-title" },
@@ -1068,7 +1075,7 @@ async function boot() {
   });
   window.addEventListener("beforeunload", () => void commitDelete());
 
-  await loadProjects();
+  await loadProjects().catch((e) => (error = `Couldn't load projects: ${String(e)}`));
   const first = projects.find((x) => !x.archived);
   if (first) await open(first.id);
   else await render();

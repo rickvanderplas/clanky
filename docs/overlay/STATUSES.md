@@ -2,19 +2,19 @@
 
 ## Statuses
 
-Higher in the table wins when multiple sessions are doing different things. Labels are the Dutch UI text.
+Higher in the table wins when multiple sessions are doing different things.
 
 | # | Status | Label | Animation | Ping |
 |---|---|---|---|---|
-| 1 | `needs_you` | "Heeft je nodig" | waves, pulses | prominent, two rising tones |
-| 2 | `error` | "Oeps" | startles, shakes | low, one tone |
-| 3 | `done` | "Klaar" | short celebration | soft, one tone |
-| 4 | `subagents` | "Hulpjes bezig" | mini robots around him | none |
-| 5 | `running` | "Draait commando" | works with a wrench | none |
-| 6 | `writing` | "Schrijft" | types | none |
-| 7 | `reading` | "Leest" | flips pages, looks around | none |
-| 8 | `thinking` | "Denkt" | thought bubble, gears | none |
-| 9 | `compacting` | "Ruimt op" | sweeps | none |
+| 1 | `needs_you` | "Needs you" | waves, pulses | prominent, two rising tones |
+| 2 | `error` | "Oops" | startles, shakes | low, one tone |
+| 3 | `done` | "Done" | short celebration | soft, one tone |
+| 4 | `subagents` | "Helpers busy" | mini robots around him | none |
+| 5 | `running` | "Running command" | works with a wrench | none |
+| 6 | `writing` | "Writing" | types | none |
+| 7 | `reading` | "Reading" | flips pages, looks around | none |
+| 8 | `thinking` | "Thinking" | thought bubble, gears | none |
+| 9 | `compacting` | "Tidying up" | sweeps | none |
 | 10 | `idle` | none | breathes, blinks occasionally | none |
 
 `done` and `error` are transient: after a few seconds they revert to the underlying status. `needs_you` stays until the session continues.

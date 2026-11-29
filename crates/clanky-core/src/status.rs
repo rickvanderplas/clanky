@@ -51,18 +51,18 @@ impl Status {
         }
     }
 
-    /// User-facing label (the app language is Dutch).
+    /// User-facing label.
     pub fn label(self) -> &'static str {
         match self {
-            Status::NeedsYou => "Heeft je nodig",
-            Status::Error => "Oeps",
-            Status::Done => "Klaar",
-            Status::Subagents => "Hulpjes bezig",
-            Status::Running => "Draait commando",
-            Status::Writing => "Schrijft",
-            Status::Reading => "Leest",
-            Status::Thinking => "Denkt",
-            Status::Compacting => "Ruimt op",
+            Status::NeedsYou => "Needs you",
+            Status::Error => "Oops",
+            Status::Done => "Done",
+            Status::Subagents => "Helpers busy",
+            Status::Running => "Running command",
+            Status::Writing => "Writing",
+            Status::Reading => "Reading",
+            Status::Thinking => "Thinking",
+            Status::Compacting => "Tidying up",
             Status::Idle => "",
         }
     }

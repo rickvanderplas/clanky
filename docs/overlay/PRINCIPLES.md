@@ -40,4 +40,4 @@ Work through the phases in `PLAN.md` in order. Phases 1 and 2 build on the exist
 - Small, working steps: every phase delivers something the user can see or hear on screen.
 - Test the status logic with fake events before connecting the real hooks.
 - Report honestly what has not been tested (for example: "not tried on top of a real game").
-- App UI language: Dutch. Code, comments and documentation: English.
+- Everything is in English: app UI, code, comments and documentation.

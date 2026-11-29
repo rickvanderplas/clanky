@@ -131,7 +131,7 @@ mod tests {
 
         status.set(Status::NeedsYou);
         let v = svc.view();
-        assert_eq!(v.label, "Heeft je nodig");
+        assert_eq!(v.label, "Needs you");
         assert_eq!(v.sprite.unwrap().src, "sprites/t/waiting.png");
         assert_eq!(svc.view_for(Status::Writing).sprite.unwrap().src, "sprites/t/idle.png");
 

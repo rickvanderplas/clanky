@@ -13,3 +13,4 @@ serde_json.workspace = true
 ureq = "2"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+getrandom = "0.2"

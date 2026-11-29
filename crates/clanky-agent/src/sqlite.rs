@@ -2,19 +2,25 @@
 //!
 //! One database file in the app data directory. Access rules stay in [`UserScope`] and
 //! [`crate::project::ProjectService`]; this module only stores rows.
+//!
+//! Every write to a synced table also records a [`Change`] (ADR 0004). Changes made here
+//! wait in the outbox until they are pushed; changes from other devices come in through
+//! [`SqliteStore::apply`], where the newest stamp per record wins and deletes stay deleted.
 
 use crate::artifact::{Artifact, ArtifactId, ArtifactStore};
 use crate::identity::UserId;
 use crate::memory::{rank, Memory, MemoryError, MemoryStore, Origin, Scope, UserScope};
 use crate::project::{Project, ProjectId, ProjectStore};
+use crate::sync::{self, table, Change, Clock, Op, Stamp};
 use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS memories (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         INTEGER PRIMARY KEY,
     scope      TEXT    NOT NULL,          -- private | household | project
     project_id INTEGER,                   -- set for project memories
     owner      TEXT    NOT NULL,
@@ -24,11 +30,11 @@ CREATE TABLE IF NOT EXISTS memories (
 );
 CREATE INDEX IF NOT EXISTS memories_project ON memories(project_id);
 CREATE TABLE IF NOT EXISTS projects (
-    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    id   INTEGER PRIMARY KEY,
     data TEXT NOT NULL                    -- Project as JSON
 );
 CREATE TABLE IF NOT EXISTS artifacts (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         INTEGER PRIMARY KEY,
     project_id INTEGER,
     data       TEXT NOT NULL              -- Artifact as JSON
 );
@@ -39,10 +45,35 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
     created     INTEGER NOT NULL,
     PRIMARY KEY (artifact_id, version)
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- Every change to a synced table, in the order it happened here (ADR 0004).
+CREATE TABLE IF NOT EXISTS changes (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    tbl     TEXT    NOT NULL,
+    record  INTEGER NOT NULL,
+    op      TEXT    NOT NULL,             -- put | delete
+    payload TEXT    NOT NULL,             -- JSON
+    stamp   TEXT    NOT NULL,             -- hybrid logical clock, sorts as text
+    local   INTEGER NOT NULL,             -- 1 when made on this device
+    pushed  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS changes_outbox ON changes(local, pushed);
+-- The newest stamp each record has seen, and whether that was a delete.
+CREATE TABLE IF NOT EXISTS stamps (
+    tbl     TEXT    NOT NULL,
+    record  INTEGER NOT NULL,
+    stamp   TEXT    NOT NULL,
+    deleted INTEGER NOT NULL,
+    PRIMARY KEY (tbl, record)
+);
 ";
 
 pub struct SqliteStore {
     db: Mutex<Connection>,
+    clock: Clock,
 }
 
 #[derive(Debug)]
@@ -60,6 +91,14 @@ impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
         Self(e.to_string())
     }
+}
+
+/// A change waiting to be pushed, or one handed out to other devices, with its local
+/// sequence number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Logged {
+    pub seq: i64,
+    pub change: Change,
 }
 
 impl SqliteStore {
@@ -85,7 +124,275 @@ impl SqliteStore {
             "ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'clanky'",
             [],
         );
-        Ok(Self { db: Mutex::new(db) })
+        let device = match db
+            .query_row("SELECT value FROM meta WHERE key = 'device'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+        {
+            Some(d) => d,
+            None => {
+                let d = sync::new_device_id();
+                db.execute(
+                    "INSERT INTO meta (key, value) VALUES ('device', ?1)",
+                    params![d],
+                )?;
+                d
+            }
+        };
+        let clock = Clock::new(device);
+        let newest: Option<String> = db
+            .query_row("SELECT MAX(stamp) FROM changes", [], |r| r.get(0))
+            .optional()?
+            .flatten();
+        if let Some(stamp) = newest.as_deref().and_then(Stamp::parse) {
+            clock.observe(&stamp);
+        }
+        Ok(Self {
+            db: Mutex::new(db),
+            clock,
+        })
+    }
+
+    /// This device's id in sync.
+    pub fn device(&self) -> &str {
+        self.clock.device()
+    }
+
+    /// Records a change made on this device.
+    fn record(&self, db: &Connection, tbl: &str, record: u64, op: Op, payload: Value) {
+        let stamp = self.clock.tick();
+        let _ = db.execute(
+            "INSERT INTO changes (tbl, record, op, payload, stamp, local) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 1)",
+            params![
+                tbl,
+                record as i64,
+                op.as_str(),
+                payload.to_string(),
+                stamp.to_string()
+            ],
+        );
+        Self::set_stamp(db, tbl, record, &stamp, op);
+    }
+
+    fn set_stamp(db: &Connection, tbl: &str, record: u64, stamp: &Stamp, op: Op) {
+        if tbl == table::ARTIFACT_VERSIONS {
+            return; // append only: versions never conflict
+        }
+        let _ = db.execute(
+            "INSERT INTO stamps (tbl, record, stamp, deleted) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (tbl, record) DO UPDATE SET stamp = excluded.stamp, deleted = excluded.deleted",
+            params![tbl, record as i64, stamp.to_string(), op == Op::Delete],
+        );
+    }
+
+    fn read_changes(db: &Connection, sql: &str, arg: i64) -> Vec<Logged> {
+        let Ok(mut stmt) = db.prepare(sql) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map(params![arg], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        });
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.filter_map(Result::ok)
+            .filter_map(|(seq, tbl, record, op, payload, stamp)| {
+                Some(Logged {
+                    seq,
+                    change: Change {
+                        table: tbl,
+                        record: record as u64,
+                        op: Op::parse(&op)?,
+                        payload: serde_json::from_str(&payload).ok()?,
+                        stamp: Stamp::parse(&stamp)?,
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// Changes made on this device that were not pushed yet, oldest first.
+    pub fn outbox(&self) -> Vec<Logged> {
+        let db = self.db.lock().unwrap();
+        Self::read_changes(
+            &db,
+            "SELECT seq, tbl, record, op, payload, stamp FROM changes \
+             WHERE local = 1 AND pushed = 0 AND seq > ?1 ORDER BY seq",
+            0,
+        )
+    }
+
+    /// Marks the outbox as pushed up to and including `seq`.
+    pub fn mark_pushed(&self, seq: i64) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "UPDATE changes SET pushed = 1 WHERE local = 1 AND seq <= ?1",
+            params![seq],
+        );
+    }
+
+    /// Every change stored here after `seq`, from this device and others; what a hub
+    /// sends to a device that has seen up to `seq`.
+    pub fn changes_after(&self, seq: i64) -> Vec<Logged> {
+        let db = self.db.lock().unwrap();
+        Self::read_changes(
+            &db,
+            "SELECT seq, tbl, record, op, payload, stamp FROM changes WHERE seq > ?1 ORDER BY seq",
+            seq,
+        )
+    }
+
+    /// Applies a change from another device. Returns false when a newer change to the
+    /// same record is already here, or the change can't be read.
+    pub fn apply(&self, change: &Change) -> Result<bool, StoreError> {
+        self.clock.observe(&change.stamp);
+        let db = self.db.lock().unwrap();
+        let known: Option<String> = db
+            .query_row(
+                "SELECT stamp FROM stamps WHERE tbl = ?1 AND record = ?2",
+                params![change.table, change.record as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if known
+            .as_deref()
+            .and_then(Stamp::parse)
+            .is_some_and(|k| k >= change.stamp)
+        {
+            return Ok(false);
+        }
+        let applied = Self::write(&db, change)?;
+        if applied {
+            db.execute(
+                "INSERT INTO changes (tbl, record, op, payload, stamp, local) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0)",
+                params![
+                    change.table,
+                    change.record as i64,
+                    change.op.as_str(),
+                    change.payload.to_string(),
+                    change.stamp.to_string()
+                ],
+            )?;
+            Self::set_stamp(&db, &change.table, change.record, &change.stamp, change.op);
+        }
+        Ok(applied)
+    }
+
+    /// Writes a remote change to its table, without recording a new change.
+    fn write(db: &Connection, c: &Change) -> Result<bool, StoreError> {
+        let id = c.record as i64;
+        let p = &c.payload;
+        match (c.table.as_str(), c.op) {
+            (table::MEMORIES, Op::Put) => {
+                let scope = p["scope"].as_str().unwrap_or_default();
+                if !matches!(scope, "private" | "household" | "project") {
+                    return Ok(false);
+                }
+                db.execute(
+                    "INSERT INTO memories (id, scope, project_id, owner, text, created, origin) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO UPDATE SET \
+                     scope = excluded.scope, project_id = excluded.project_id, owner = excluded.owner, \
+                     text = excluded.text, created = excluded.created, origin = excluded.origin",
+                    params![
+                        id,
+                        scope,
+                        p["project_id"].as_i64(),
+                        p["owner"].as_str().unwrap_or_default(),
+                        p["text"].as_str().unwrap_or_default(),
+                        p["created"].as_i64().unwrap_or_default(),
+                        p["origin"].as_str().unwrap_or("clanky"),
+                    ],
+                )?;
+            }
+            (table::MEMORIES, Op::Delete) => {
+                db.execute("DELETE FROM memories WHERE id = ?1", params![id])?;
+            }
+            (table::PROJECTS, Op::Put) => {
+                let project: Project = match serde_json::from_value(p.clone()) {
+                    Ok(project) => project,
+                    Err(_) => return Ok(false),
+                };
+                db.execute(
+                    "INSERT INTO projects (id, data) VALUES (?1, ?2) \
+                     ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+                    params![id, to_json(&project)],
+                )?;
+            }
+            (table::PROJECTS, Op::Delete) => {
+                db.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+            }
+            (table::ARTIFACTS, Op::Put) => {
+                let mut artifact: Artifact = match serde_json::from_value(p.clone()) {
+                    Ok(a) => a,
+                    Err(_) => return Ok(false),
+                };
+                // The version count follows the versions that are actually here.
+                artifact.versions = Self::max_version(db, artifact.id);
+                db.execute(
+                    "INSERT INTO artifacts (id, project_id, data) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id, data = excluded.data",
+                    params![
+                        id,
+                        artifact.project.map(|p| p.0 as i64),
+                        serde_json::to_string(&artifact).unwrap_or_default()
+                    ],
+                )?;
+            }
+            (table::ARTIFACTS, Op::Delete) => {
+                db.execute("DELETE FROM artifacts WHERE id = ?1", params![id])?;
+            }
+            (table::ARTIFACT_VERSIONS, Op::Put) => {
+                let Some(mut artifact) = Self::artifact_in(db, ArtifactId(c.record)) else {
+                    return Ok(false); // the artifact was deleted here
+                };
+                let content = p["content"].as_str().unwrap_or_default();
+                let wanted = p["version"].as_u64().unwrap_or(0) as u32;
+                let existing: Option<String> = db
+                    .query_row(
+                        "SELECT content FROM artifact_versions WHERE artifact_id = ?1 AND version = ?2",
+                        params![id, wanted],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                // Two devices made the same version number: keep both, this one after.
+                let version = match existing {
+                    Some(same) if same == content => return Ok(true),
+                    Some(_) => Self::max_version(db, artifact.id) + 1,
+                    None => wanted,
+                };
+                db.execute(
+                    "INSERT INTO artifact_versions (artifact_id, version, content, created) \
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![
+                        id,
+                        version,
+                        content,
+                        p["created"].as_i64().unwrap_or_default()
+                    ],
+                )?;
+                artifact.versions = Self::max_version(db, artifact.id);
+                Self::save_artifact(db, &artifact);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn max_version(db: &Connection, id: ArtifactId) -> u32 {
+        db.query_row(
+            "SELECT COALESCE(MAX(version), 0) FROM artifact_versions WHERE artifact_id = ?1",
+            params![id.0 as i64],
+            |r| r.get(0),
+        )
+        .unwrap_or(0)
     }
 
     fn memories(&self) -> Vec<Memory> {
@@ -164,12 +471,21 @@ impl MemoryStore for SqliteStore {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs() as i64;
+        let memory = Memory {
+            id: sync::new_id(),
+            scope,
+            owner: who.user().clone(),
+            text: text.to_string(),
+            created: UNIX_EPOCH + Duration::from_secs(secs as u64),
+            origin,
+        };
         let (kind, project) = scope_columns(scope);
         let db = self.db.lock().unwrap();
         db.execute(
-            "INSERT INTO memories (scope, project_id, owner, text, created, origin) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO memories (id, scope, project_id, owner, text, created, origin) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
+                memory.id as i64,
                 kind,
                 project,
                 who.user().as_str(),
@@ -179,14 +495,14 @@ impl MemoryStore for SqliteStore {
             ],
         )
         .map_err(err)?;
-        Ok(Memory {
-            id: db.last_insert_rowid() as u64,
-            scope,
-            owner: who.user().clone(),
-            text: text.to_string(),
-            created: UNIX_EPOCH + Duration::from_secs(secs as u64),
-            origin,
-        })
+        self.record(
+            &db,
+            table::MEMORIES,
+            memory.id,
+            Op::Put,
+            memory_payload(&memory),
+        );
+        Ok(memory)
     }
 
     fn list(&self, who: &UserScope, scope: Scope) -> Vec<Memory> {
@@ -220,6 +536,13 @@ impl MemoryStore for SqliteStore {
         .map_err(err)?;
         memory.text = text.to_string();
         memory.origin = Origin::Person;
+        self.record(
+            &db,
+            table::MEMORIES,
+            memory.id,
+            Op::Put,
+            memory_payload(&memory),
+        );
         Ok(memory)
     }
 
@@ -242,25 +565,74 @@ impl MemoryStore for SqliteStore {
         let n = db
             .execute("DELETE FROM memories WHERE id = ?1", params![id as i64])
             .map_err(err)?;
+        if n > 0 {
+            self.record(&db, table::MEMORIES, id, Op::Delete, Value::Null);
+        }
         Ok(n > 0)
     }
 
     fn purge_user(&self, user: &UserId) -> usize {
         let db = self.db.lock().unwrap();
-        db.execute(
-            "DELETE FROM memories WHERE scope = 'private' AND owner = ?1",
-            params![user.as_str()],
+        self.delete_where(
+            &db,
+            table::MEMORIES,
+            "memories WHERE scope = 'private' AND owner = ?1",
+            &user.as_str(),
         )
-        .unwrap_or(0)
     }
 
     fn purge_project(&self, project: ProjectId) -> usize {
         let db = self.db.lock().unwrap();
-        db.execute(
-            "DELETE FROM memories WHERE scope = 'project' AND project_id = ?1",
-            params![project.0 as i64],
+        self.delete_where(
+            &db,
+            table::MEMORIES,
+            "memories WHERE scope = 'project' AND project_id = ?1",
+            &(project.0 as i64),
         )
-        .unwrap_or(0)
+    }
+}
+
+fn memory_payload(m: &Memory) -> Value {
+    let (scope, project) = scope_columns(m.scope);
+    json!({
+        "scope": scope,
+        "project_id": project,
+        "owner": m.owner.as_str(),
+        "text": m.text,
+        "created": m.created.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
+        "origin": m.origin.as_str(),
+    })
+}
+
+impl SqliteStore {
+    /// Deletes the rows `from` selects (a `<table> WHERE ...` clause with one parameter)
+    /// one by one, recording a delete for each.
+    fn delete_where(
+        &self,
+        db: &Connection,
+        tbl: &str,
+        from: &str,
+        arg: &dyn rusqlite::ToSql,
+    ) -> usize {
+        let ids: Vec<i64> = db
+            .prepare(&format!("SELECT id FROM {from}"))
+            .and_then(|mut stmt| {
+                stmt.query_map([arg], |r| r.get(0))
+                    .map(|rows| rows.filter_map(Result::ok).collect())
+            })
+            .unwrap_or_default();
+        let mut n = 0;
+        for id in ids {
+            if db
+                .execute(&format!("DELETE FROM {tbl} WHERE id = ?1"), params![id])
+                .unwrap_or(0)
+                > 0
+            {
+                self.record(db, tbl, id as u64, Op::Delete, Value::Null);
+                n += 1;
+            }
+        }
+        n
     }
 }
 
@@ -271,15 +643,15 @@ fn to_json(p: &Project) -> String {
 impl ProjectStore for SqliteStore {
     fn insert(&self, mut project: Project) -> Project {
         let db = self.db.lock().unwrap();
+        project.id = ProjectId(sync::new_id());
         if db
-            .execute("INSERT INTO projects (data) VALUES ('{}')", [])
+            .execute(
+                "INSERT INTO projects (id, data) VALUES (?1, ?2)",
+                params![project.id.0 as i64, to_json(&project)],
+            )
             .is_ok()
         {
-            project.id = ProjectId(db.last_insert_rowid() as u64);
-            let _ = db.execute(
-                "UPDATE projects SET data = ?1 WHERE id = ?2",
-                params![to_json(&project), project.id.0 as i64],
-            );
+            self.record(&db, table::PROJECTS, project.id.0, Op::Put, json!(project));
         }
         project
     }
@@ -313,17 +685,28 @@ impl ProjectStore for SqliteStore {
 
     fn put(&self, project: Project) {
         let db = self.db.lock().unwrap();
-        let _ = db.execute(
-            "UPDATE projects SET data = ?1 WHERE id = ?2",
-            params![to_json(&project), project.id.0 as i64],
-        );
+        if db
+            .execute(
+                "UPDATE projects SET data = ?1 WHERE id = ?2",
+                params![to_json(&project), project.id.0 as i64],
+            )
+            .unwrap_or(0)
+            > 0
+        {
+            self.record(&db, table::PROJECTS, project.id.0, Op::Put, json!(project));
+        }
     }
 
     fn remove(&self, id: ProjectId) -> bool {
         let db = self.db.lock().unwrap();
-        db.execute("DELETE FROM projects WHERE id = ?1", params![id.0 as i64])
+        let removed = db
+            .execute("DELETE FROM projects WHERE id = ?1", params![id.0 as i64])
             .map(|n| n > 0)
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if removed {
+            self.record(&db, table::PROJECTS, id.0, Op::Delete, Value::Null);
+        }
+        removed
     }
 }
 
@@ -335,6 +718,29 @@ fn now_secs() -> i64 {
 }
 
 impl SqliteStore {
+    /// Saves an artifact and records the change.
+    fn put_artifact(&self, db: &Connection, a: &Artifact) {
+        Self::save_artifact(db, a);
+        self.record(db, table::ARTIFACTS, a.id.0, Op::Put, json!(a));
+    }
+
+    fn record_version(
+        &self,
+        db: &Connection,
+        id: ArtifactId,
+        version: u32,
+        content: &str,
+        created: i64,
+    ) {
+        self.record(
+            db,
+            table::ARTIFACT_VERSIONS,
+            id.0,
+            Op::Put,
+            json!({ "version": version, "content": content, "created": created }),
+        );
+    }
+
     fn save_artifact(db: &Connection, a: &Artifact) {
         let _ = db.execute(
             "UPDATE artifacts SET data = ?1 WHERE id = ?2",
@@ -360,21 +766,24 @@ impl ArtifactStore for SqliteStore {
     fn create(&self, mut artifact: Artifact, content: &str) -> Artifact {
         let db = self.db.lock().unwrap();
         let project = artifact.project.map(|p| p.0 as i64);
+        artifact.id = ArtifactId(sync::new_id());
+        artifact.versions = 1;
         if db
             .execute(
-                "INSERT INTO artifacts (project_id, data) VALUES (?1, '{}')",
-                params![project],
+                "INSERT INTO artifacts (id, project_id, data) VALUES (?1, ?2, '{}')",
+                params![artifact.id.0 as i64, project],
             )
             .is_ok()
         {
-            artifact.id = ArtifactId(db.last_insert_rowid() as u64);
-            artifact.versions = 1;
+            let created = now_secs();
             let _ = db.execute(
                 "INSERT INTO artifact_versions (artifact_id, version, content, created) \
                  VALUES (?1, 1, ?2, ?3)",
-                params![artifact.id.0 as i64, content, now_secs()],
+                params![artifact.id.0 as i64, content, created],
             );
-            Self::save_artifact(&db, &artifact);
+            // The artifact first, so a device applying these in order has it before its version.
+            self.put_artifact(&db, &artifact);
+            self.record_version(&db, artifact.id, 1, content, created);
         }
         artifact
     }
@@ -383,14 +792,16 @@ impl ArtifactStore for SqliteStore {
         let db = self.db.lock().unwrap();
         let mut artifact = Self::artifact_in(&db, id)?;
         let version = artifact.versions + 1;
+        let created = now_secs();
         db.execute(
             "INSERT INTO artifact_versions (artifact_id, version, content, created) \
              VALUES (?1, ?2, ?3, ?4)",
-            params![id.0 as i64, version, content, now_secs()],
+            params![id.0 as i64, version, content, created],
         )
         .ok()?;
         artifact.versions = version;
-        Self::save_artifact(&db, &artifact);
+        self.record_version(&db, id, version, content, created);
+        self.put_artifact(&db, &artifact);
         Some(version)
     }
 
@@ -427,15 +838,17 @@ impl ArtifactStore for SqliteStore {
         let db = self.db.lock().unwrap();
         if let Some(mut a) = Self::artifact_in(&db, id) {
             a.network = on;
-            Self::save_artifact(&db, &a);
+            self.put_artifact(&db, &a);
         }
     }
 
     fn remove_project(&self, project: ProjectId) {
         let db = self.db.lock().unwrap();
-        let _ = db.execute(
-            "DELETE FROM artifacts WHERE project_id = ?1",
-            params![project.0 as i64],
+        self.delete_where(
+            &db,
+            table::ARTIFACTS,
+            "artifacts WHERE project_id = ?1",
+            &(project.0 as i64),
         );
     }
 }
@@ -551,5 +964,98 @@ mod tests {
         assert_eq!(m.origin, Origin::Person);
         assert_eq!(store.list(&me, Scope::Private)[0].text, "Likes green tea");
         assert!(store.list(&guest, Scope::Private).is_empty());
+    }
+
+    /// Pushes `from`'s outbox into `to`, like a device and the hub would.
+    fn sync_into(from: &SqliteStore, to: &SqliteStore) {
+        let out = from.outbox();
+        for l in &out {
+            to.apply(&l.change).unwrap();
+        }
+        if let Some(last) = out.last() {
+            from.mark_pushed(last.seq);
+        }
+    }
+
+    #[test]
+    fn two_devices_converge() {
+        use crate::artifact::{ArtifactKind, ArtifactService};
+        let a = Arc::new(SqliteStore::in_memory().unwrap());
+        let b = Arc::new(SqliteStore::in_memory().unwrap());
+        assert_ne!(a.device(), b.device());
+        let projects_a =
+            Arc::new(ProjectService::new(a.clone(), a.clone()).with_artifacts(a.clone()));
+        let projects_b =
+            Arc::new(ProjectService::new(b.clone(), b.clone()).with_artifacts(b.clone()));
+        let project = projects_a.create(&owner(), "Clanky").unwrap();
+        let scope = UserScope::in_project(&owner(), &project);
+        let memory = a
+            .remember(&scope, Scope::Project(project.id), "Use feat/ branches")
+            .unwrap();
+        let arts_a = ArtifactService::new(a.clone(), projects_a.clone());
+        let art = arts_a
+            .create(
+                &owner(),
+                Some(project.id),
+                "Card",
+                ArtifactKind::Html,
+                "<p>1</p>",
+            )
+            .unwrap();
+        arts_a.update(&owner(), art.id, "<p>2</p>").unwrap();
+
+        sync_into(&a, &b);
+        assert!(a.outbox().is_empty());
+        let on_b = projects_b.get(&owner(), project.id).unwrap();
+        assert_eq!(on_b.name, "Clanky");
+        let scope_b = UserScope::in_project(&owner(), &on_b);
+        assert_eq!(
+            b.list(&scope_b, Scope::Project(project.id))[0].text,
+            "Use feat/ branches"
+        );
+        let arts_b = ArtifactService::new(b.clone(), projects_b.clone());
+        let (on_b, latest) = arts_b.read(&owner(), art.id, None).unwrap();
+        assert_eq!((on_b.versions, latest.as_str()), (2, "<p>2</p>"));
+        // Applying the same changes again changes nothing and records nothing.
+        assert!(b.outbox().is_empty());
+
+        // Both edit the memory in the same instant; the newest stamp wins on both
+        // devices (the device id breaks a tie).
+        a.edit(&scope, memory.id, "Use fix/ for fixes").unwrap();
+        b.edit(&scope_b, memory.id, "Use feat/ and fix/").unwrap();
+        let stamp_a = a.outbox().last().unwrap().change.stamp.clone();
+        let stamp_b = b.outbox().last().unwrap().change.stamp.clone();
+        let winner = if stamp_a > stamp_b {
+            "Use fix/ for fixes"
+        } else {
+            "Use feat/ and fix/"
+        };
+        sync_into(&a, &b);
+        sync_into(&b, &a);
+        assert_eq!(a.list(&scope, Scope::Project(project.id))[0].text, winner);
+        assert_eq!(b.list(&scope_b, Scope::Project(project.id))[0].text, winner);
+
+        // Both add version 3: both are kept.
+        arts_a.update(&owner(), art.id, "<p>3a</p>").unwrap();
+        arts_b.update(&owner(), art.id, "<p>3b</p>").unwrap();
+        sync_into(&a, &b);
+        sync_into(&b, &a);
+        assert_eq!(arts_a.read(&owner(), art.id, None).unwrap().0.versions, 4);
+        assert_eq!(arts_b.read(&owner(), art.id, None).unwrap().0.versions, 4);
+
+        // A delete stays deleted when an older put arrives later.
+        let old_put = b
+            .changes_after(0)
+            .into_iter()
+            .rev()
+            .find(|l| l.change.table == table::PROJECTS)
+            .unwrap();
+        projects_a.delete(&owner(), project.id).unwrap();
+        sync_into(&a, &b);
+        assert!(projects_b.get(&owner(), project.id).is_err());
+        assert!(!b.apply(&old_put.change).unwrap());
+        assert!(projects_b.get(&owner(), project.id).is_err());
+        assert!(b.list(&scope_b, Scope::Project(project.id)).is_empty());
+        assert!(ArtifactStore::get(&*b, art.id).is_none());
     }
 }

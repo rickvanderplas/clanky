@@ -19,6 +19,7 @@ pub mod policy;
 pub mod project;
 pub mod provider;
 pub mod sqlite;
+pub mod sync;
 pub mod thread;
 pub mod tool;
 

@@ -4,7 +4,7 @@
 //! settings files. Claude Code keeps its own login: Clanky only checks its status and can
 //! open the official `claude auth login` in a terminal.
 
-use crate::module::{main_provider, on_path, ANTHROPIC_KEY};
+use crate::module::{find_program, main_provider, on_path, ANTHROPIC_KEY};
 use crate::provider::anthropic::DEFAULT_MODEL;
 use crate::provider::openai::DEFAULT_BASE_URL;
 use crate::provider::ModelProvider;
@@ -157,8 +157,8 @@ impl ConnectionsService {
     }
 
     pub fn view(&self) -> ConnectionsView {
-        let program = self.cli_program();
-        let installed = on_path(&program);
+        let program = find_program(&self.cli_program());
+        let installed = program.is_some();
         let provider = match self.settings.get("provider", String::new()).as_str() {
             "" => "auto".to_string(),
             p => p.to_string(),
@@ -173,11 +173,7 @@ impl ConnectionsService {
             problem,
             claude_cli: ClaudeCliStatus {
                 installed,
-                logged_in: if installed {
-                    cli_logged_in(&program)
-                } else {
-                    None
-                },
+                logged_in: program.as_deref().and_then(cli_logged_in),
             },
             anthropic: AnthropicStatus {
                 key_saved: self.secrets.get(ANTHROPIC_KEY).is_some(),
@@ -229,10 +225,8 @@ impl ConnectionsService {
 
     /// Opens a terminal running the official `claude auth login`.
     pub fn claude_login(&self) -> Result<(), String> {
-        let program = self.cli_program();
-        if !on_path(&program) {
-            return Err("Claude Code is not installed.".into());
-        }
+        let program = find_program(&self.cli_program())
+            .ok_or_else(|| "Claude Code is not installed.".to_string())?;
         open_terminal(&program, &["auth", "login"])
     }
 
@@ -265,19 +259,17 @@ fn cli_logged_in(program: &str) -> Option<bool> {
 }
 
 fn open_terminal(program: &str, args: &[&str]) -> Result<(), String> {
-    let command = std::iter::once(program)
-        .chain(args.iter().copied())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let rest = args.join(" ");
+    let command = format!("{program} {rest}");
     let result = if cfg!(windows) {
-        Command::new("cmd")
-            .args(["/C", "start", "Claude Code login", "cmd", "/K", &command])
-            .spawn()
+        windows_terminal(program, &rest)
     } else if cfg!(target_os = "macos") {
+        // The path may hold spaces; quote it for the shell inside the AppleScript string.
+        let shell = format!("'{}' {rest}", program.replace('\'', "'\\\\''"));
         Command::new("osascript")
             .args([
                 "-e",
-                &format!("tell application \"Terminal\" to do script \"{command}\""),
+                &format!("tell application \"Terminal\" to do script \"{shell}\""),
                 "-e",
                 "tell application \"Terminal\" to activate",
             ])
@@ -304,6 +296,23 @@ fn open_terminal(program: &str, args: &[&str]) -> Result<(), String> {
     result
         .map(|_| ())
         .map_err(|e| format!("could not open a terminal: {e}"))
+}
+
+/// `start` a new console running the program; raw arguments, because cmd.exe does not
+/// understand the escaping Rust uses for quotes.
+#[cfg(windows)]
+fn windows_terminal(program: &str, rest: &str) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    Command::new("cmd")
+        .raw_arg(format!(
+            "/C start \"Claude Code login\" cmd /K \"\"{program}\" {rest}\""
+        ))
+        .spawn()
+}
+
+#[cfg(not(windows))]
+fn windows_terminal(_: &str, _: &str) -> std::io::Result<std::process::Child> {
+    unreachable!("only called on Windows")
 }
 
 #[cfg(test)]

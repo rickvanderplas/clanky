@@ -30,6 +30,7 @@ use crate::tool::ToolRegistry;
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Channels that run on this machine; a message without a speaker there is the local user.
@@ -105,20 +106,64 @@ pub const ANTHROPIC_KEY: &str = "anthropic-api-key";
 
 /// True if `program` is an existing path or can be found on `PATH`.
 pub fn on_path(program: &str) -> bool {
+    find_in_path(program).is_some()
+}
+
+const EXTS: &[&str] = if cfg!(windows) {
+    &[".exe", ".cmd", ".bat"]
+} else {
+    &[""]
+};
+
+fn find_in_path(program: &str) -> Option<PathBuf> {
     if program.contains(['/', '\\']) {
-        return std::path::Path::new(program).is_file();
+        let path = PathBuf::from(program);
+        return path.is_file().then_some(path);
     }
-    let exts: &[&str] = if cfg!(windows) {
-        &[".exe", ".cmd", ".bat"]
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths).find_map(|dir| in_dir(&dir, program))
+}
+
+fn in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
+    EXTS.iter()
+        .map(|e| dir.join(format!("{program}{e}")))
+        .find(|p| p.is_file())
+}
+
+/// Where installers put programs without always adding the folder to `PATH`: the native
+/// Claude Code installer (`~/.local/bin`), its older local install, npm globals and Homebrew.
+fn known_dirs() -> Vec<PathBuf> {
+    let home =
+        std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+    let mut dirs = Vec::new();
+    if let Some(home) = &home {
+        dirs.push(home.join(".local").join("bin"));
+        dirs.push(home.join(".claude").join("local"));
+    }
+    if cfg!(windows) {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(appdata).join("npm"));
+        }
     } else {
-        &[""]
-    };
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| {
-            exts.iter()
-                .any(|e| dir.join(format!("{program}{e}")).is_file())
+        if let Some(home) = &home {
+            dirs.push(home.join(".npm-global").join("bin"));
+        }
+        dirs.push("/opt/homebrew/bin".into());
+        dirs.push("/usr/local/bin".into());
+    }
+    dirs
+}
+
+/// Finds `program` as given, on `PATH`, or in the usual install folders. Checked on every
+/// call, so a fresh install is found without restarting Clanky.
+pub fn find_program(program: &str) -> Option<String> {
+    find_in_path(program)
+        .or_else(|| {
+            (!program.contains(['/', '\\']))
+                .then(|| known_dirs().iter().find_map(|d| in_dir(d, program)))
+                .flatten()
         })
-    })
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 /// Picks the main provider from the settings and the Claude API key, if any.
@@ -136,9 +181,10 @@ pub fn main_provider(
         config.effort = non_empty(settings.get("effort", "medium".to_string()));
         Arc::new(AnthropicProvider::new(config))
     };
+    let found_cli = find_program(&cli_path);
     let claude_cli = || -> Arc<dyn ModelProvider> {
         Arc::new(ClaudeCliProvider::new(ClaudeCliConfig {
-            program: cli_path.clone(),
+            program: found_cli.clone().unwrap_or_else(|| cli_path.clone()),
             model: non_empty(settings.get("claude_cli_model", String::new())),
             effort: None,
         }))
@@ -155,7 +201,7 @@ pub fn main_provider(
         "" | "auto" => api_key
             .map(anthropic)
             .or_else(|| local_provider(settings))
-            .or_else(|| on_path(&cli_path).then(claude_cli))
+            .or_else(|| found_cli.is_some().then(claude_cli))
             .ok_or_else(|| "no model is configured.".to_string()),
         other => Err(format!("unknown provider \"{other}\".")),
     }
@@ -280,5 +326,26 @@ mod tests {
         assert_eq!(main_provider(&cli, None).unwrap().id(), "claude-cli");
         assert!(main_provider(&settings(&[("provider", "openai-compatible")]), None).is_err());
         assert!(main_provider(&settings(&[("provider", "nope")]), None).is_err());
+    }
+
+    #[test]
+    fn finds_programs_in_known_folders() {
+        let home = std::env::temp_dir().join(format!("clanky-home-{}", std::process::id()));
+        let bin = home.join(".local").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let name = "clanky-test-claude";
+        let file = bin.join(format!("{name}{}", EXTS[0]));
+        std::fs::write(&file, "").unwrap();
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let old = std::env::var_os(var);
+        std::env::set_var(var, &home);
+        let found = find_program(name);
+        match old {
+            Some(v) => std::env::set_var(var, v),
+            None => std::env::remove_var(var),
+        }
+        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(found, Some(file.to_string_lossy().into_owned()));
+        assert_eq!(find_program("clanky-test-no-such-program"), None);
     }
 }

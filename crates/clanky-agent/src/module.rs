@@ -17,6 +17,7 @@
 //! | `persona` | butler, see [`crate::agent::PERSONA`] | Clanky's character (kept short on purpose) |
 
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
+use crate::artifact::{self, ArtifactService, ArtifactStore, InMemoryArtifacts};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
@@ -329,12 +330,18 @@ impl AgentModule {
     }
 
     /// The SQLite store, or in-memory stores when there is no database or it fails to open.
-    fn stores(&self) -> (Arc<dyn MemoryStore>, Arc<dyn ProjectStore>) {
+    fn stores(
+        &self,
+    ) -> (
+        Arc<dyn MemoryStore>,
+        Arc<dyn ProjectStore>,
+        Arc<dyn ArtifactStore>,
+    ) {
         if let Some(path) = &self.database {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db);
+                    return (db.clone(), db.clone(), db);
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -345,6 +352,7 @@ impl AgentModule {
         (
             Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryProjects::new()),
+            Arc::new(InMemoryArtifacts::new()),
         )
     }
 }
@@ -379,12 +387,19 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let (memory, project_store) = self.stores();
+        let (memory, project_store, artifact_store) = self.stores();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
             .register(ctx.id, RecallTool::new(memory.clone()))?;
-        let projects = Arc::new(ProjectService::new(project_store, memory.clone()));
+        let projects = Arc::new(
+            ProjectService::new(project_store, memory.clone())
+                .with_artifacts(artifact_store.clone()),
+        );
+        let artifacts = Arc::new(ArtifactService::new(artifact_store, projects.clone()));
+        for tool in artifact::tools(artifacts.clone()) {
+            self.tools.register(ctx.id, tool)?;
+        }
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
@@ -421,6 +436,7 @@ impl Module for AgentModule {
         ctx.provide(self.tools.clone())?;
         ctx.provide(directory)?;
         ctx.provide(projects)?;
+        ctx.provide(artifacts)?;
         ctx.provide(Arc::new(memory))
     }
 

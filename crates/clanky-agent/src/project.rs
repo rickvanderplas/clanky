@@ -4,6 +4,7 @@
 //! [`ProjectService`] checks every call against the caller's project role, so code
 //! cannot read or change a project the speaker is not a member of.
 
+use crate::artifact::ArtifactStore;
 use crate::identity::{Principal, Role, UserId};
 use crate::memory::MemoryStore;
 use serde::{Deserialize, Serialize};
@@ -198,11 +199,22 @@ impl ProjectStore for InMemoryProjects {
 pub struct ProjectService {
     store: Arc<dyn ProjectStore>,
     memory: Arc<dyn MemoryStore>,
+    artifacts: Option<Arc<dyn ArtifactStore>>,
 }
 
 impl ProjectService {
     pub fn new(store: Arc<dyn ProjectStore>, memory: Arc<dyn MemoryStore>) -> Self {
-        Self { store, memory }
+        Self {
+            store,
+            memory,
+            artifacts: None,
+        }
+    }
+
+    /// Deleting a project also deletes its artifacts from `artifacts`.
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactStore>) -> Self {
+        self.artifacts = Some(artifacts);
+        self
     }
 
     /// Creates a project owned by `who`. Owners and members may create projects.
@@ -324,11 +336,14 @@ impl ProjectService {
         Ok(project)
     }
 
-    /// Deletes the project and all of its memory.
+    /// Deletes the project with all of its memory and artifacts.
     pub fn delete(&self, who: &Principal, id: ProjectId) -> Result<(), ProjectError> {
         self.with_role(who, id, ProjectRole::can_manage)?;
         self.store.remove(id);
         self.memory.purge_project(id);
+        if let Some(artifacts) = &self.artifacts {
+            artifacts.remove_project(id);
+        }
         Ok(())
     }
 

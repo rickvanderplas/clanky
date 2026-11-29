@@ -1,8 +1,9 @@
-//! SQLite storage for memories and projects (ADR 0001 section 9, ADR 0003).
+//! SQLite storage for memories, projects and artifacts (ADR 0001 section 9, ADR 0003).
 //!
 //! One database file in the app data directory. Access rules stay in [`UserScope`] and
 //! [`crate::project::ProjectService`]; this module only stores rows.
 
+use crate::artifact::{Artifact, ArtifactId, ArtifactStore};
 use crate::identity::UserId;
 use crate::memory::{rank, Memory, MemoryError, MemoryStore, Scope, UserScope};
 use crate::project::{Project, ProjectId, ProjectStore};
@@ -24,6 +25,18 @@ CREATE INDEX IF NOT EXISTS memories_project ON memories(project_id);
 CREATE TABLE IF NOT EXISTS projects (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     data TEXT NOT NULL                    -- Project as JSON
+);
+CREATE TABLE IF NOT EXISTS artifacts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER,
+    data       TEXT NOT NULL              -- Artifact as JSON
+);
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    content     TEXT    NOT NULL,
+    created     INTEGER NOT NULL,
+    PRIMARY KEY (artifact_id, version)
 );
 ";
 
@@ -64,6 +77,7 @@ impl SqliteStore {
 
     fn init(db: Connection) -> Result<Self, StoreError> {
         db.pragma_update(None, "journal_mode", "WAL")?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db: Mutex::new(db) })
     }
@@ -256,6 +270,119 @@ impl ProjectStore for SqliteStore {
     }
 }
 
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+impl SqliteStore {
+    fn save_artifact(db: &Connection, a: &Artifact) {
+        let _ = db.execute(
+            "UPDATE artifacts SET data = ?1 WHERE id = ?2",
+            params![serde_json::to_string(a).unwrap_or_default(), a.id.0 as i64],
+        );
+    }
+
+    fn artifact_in(db: &Connection, id: ArtifactId) -> Option<Artifact> {
+        let data: String = db
+            .query_row(
+                "SELECT data FROM artifacts WHERE id = ?1",
+                params![id.0 as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        serde_json::from_str(&data).ok()
+    }
+}
+
+impl ArtifactStore for SqliteStore {
+    fn create(&self, mut artifact: Artifact, content: &str) -> Artifact {
+        let db = self.db.lock().unwrap();
+        let project = artifact.project.map(|p| p.0 as i64);
+        if db
+            .execute(
+                "INSERT INTO artifacts (project_id, data) VALUES (?1, '{}')",
+                params![project],
+            )
+            .is_ok()
+        {
+            artifact.id = ArtifactId(db.last_insert_rowid() as u64);
+            artifact.versions = 1;
+            let _ = db.execute(
+                "INSERT INTO artifact_versions (artifact_id, version, content, created) \
+                 VALUES (?1, 1, ?2, ?3)",
+                params![artifact.id.0 as i64, content, now_secs()],
+            );
+            Self::save_artifact(&db, &artifact);
+        }
+        artifact
+    }
+
+    fn add_version(&self, id: ArtifactId, content: &str) -> Option<u32> {
+        let db = self.db.lock().unwrap();
+        let mut artifact = Self::artifact_in(&db, id)?;
+        let version = artifact.versions + 1;
+        db.execute(
+            "INSERT INTO artifact_versions (artifact_id, version, content, created) \
+             VALUES (?1, ?2, ?3, ?4)",
+            params![id.0 as i64, version, content, now_secs()],
+        )
+        .ok()?;
+        artifact.versions = version;
+        Self::save_artifact(&db, &artifact);
+        Some(version)
+    }
+
+    fn get(&self, id: ArtifactId) -> Option<Artifact> {
+        Self::artifact_in(&self.db.lock().unwrap(), id)
+    }
+
+    fn content(&self, id: ArtifactId, version: u32) -> Option<String> {
+        let db = self.db.lock().unwrap();
+        db.query_row(
+            "SELECT content FROM artifact_versions WHERE artifact_id = ?1 AND version = ?2",
+            params![id.0 as i64, version],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    fn all(&self) -> Vec<Artifact> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT data FROM artifacts ORDER BY id") else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok)
+            .filter_map(|d| serde_json::from_str(&d).ok())
+            .collect()
+    }
+
+    fn set_network(&self, id: ArtifactId, on: bool) {
+        let db = self.db.lock().unwrap();
+        if let Some(mut a) = Self::artifact_in(&db, id) {
+            a.network = on;
+            Self::save_artifact(&db, &a);
+        }
+    }
+
+    fn remove_project(&self, project: ProjectId) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "DELETE FROM artifacts WHERE project_id = ?1",
+            params![project.0 as i64],
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +446,34 @@ mod tests {
         for ext in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
         }
+    }
+
+    #[test]
+    fn artifact_versions_are_stored() {
+        use crate::artifact::{ArtifactKind, ArtifactService};
+        let store = Arc::new(SqliteStore::in_memory().unwrap());
+        let projects = Arc::new(
+            ProjectService::new(store.clone(), store.clone()).with_artifacts(store.clone()),
+        );
+        let svc = ArtifactService::new(store.clone(), projects.clone());
+        let project = projects.create(&owner(), "Site").unwrap();
+        let a = svc
+            .create(
+                &owner(),
+                Some(project.id),
+                "Home",
+                ArtifactKind::Html,
+                "<h1>1</h1>",
+            )
+            .unwrap();
+        svc.update(&owner(), a.id, "<h1>2</h1>").unwrap();
+        let (a, latest) = svc.read(&owner(), a.id, None).unwrap();
+        assert_eq!((a.versions, latest.as_str()), (2, "<h1>2</h1>"));
+        assert_eq!(svc.read(&owner(), a.id, Some(1)).unwrap().1, "<h1>1</h1>");
+        assert!(svc.set_network(&owner(), a.id, true).unwrap().network);
+        projects.delete(&owner(), project.id).unwrap();
+        assert!(ArtifactStore::get(&*store, a.id).is_none());
+        assert!(store.content(a.id, 1).is_none());
     }
 
     #[test]

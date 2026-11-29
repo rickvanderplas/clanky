@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS chat_lines (
     project_id INTEGER NOT NULL,
     data       TEXT    NOT NULL           -- project chat line as JSON
 );
+CREATE TABLE IF NOT EXISTS shared_settings (
+    id        INTEGER PRIMARY KEY,         -- sync::setting_record(namespace, key)
+    namespace TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    value     TEXT NOT NULL                -- JSON
+);
 -- The newest stamp each record has seen, and whether that was a delete.
 CREATE TABLE IF NOT EXISTS stamps (
     tbl     TEXT    NOT NULL,
@@ -180,6 +186,111 @@ impl SqliteStore {
     /// This device's id in sync.
     pub fn device(&self) -> &str {
         self.clock.device()
+    }
+
+    /// A value in the store's own key/value table, e.g. the last hub sequence seen.
+    pub fn meta(&self, key: &str) -> Option<String> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        );
+    }
+
+    /// Records a change to a shared setting made on this device.
+    pub fn record_setting(&self, namespace: &str, key: &str, value: &Value) {
+        let id = sync::setting_record(namespace, key);
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO shared_settings (id, namespace, key, value) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (id) DO UPDATE SET value = excluded.value",
+            params![id as i64, namespace, key, value.to_string()],
+        );
+        let payload = json!({ "namespace": namespace, "key": key, "value": value });
+        self.record(&db, table::SETTINGS, id, Op::Put, payload);
+    }
+
+    /// Every shared setting stored here: `(namespace, key, value)`.
+    pub fn shared_settings(&self) -> Vec<(String, String, Value)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT namespace, key, value FROM shared_settings") else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        });
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.filter_map(Result::ok)
+            .filter_map(|(ns, key, v)| Some((ns, key, serde_json::from_str(&v).ok()?)))
+            .collect()
+    }
+
+    /// The newest put payload recorded for a record, here or applied from elsewhere.
+    pub fn last_payload(&self, tbl: &str, record: u64) -> Option<Value> {
+        let db = self.db.lock().unwrap();
+        let text: String = db
+            .query_row(
+                "SELECT payload FROM changes WHERE tbl = ?1 AND record = ?2 AND op = 'put' \
+                 ORDER BY seq DESC LIMIT 1",
+                params![tbl, record as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// The newest local sequence number, 0 when nothing changed yet.
+    pub fn last_seq(&self) -> i64 {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes", [], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0)
+    }
+
+    /// The project a stored record belongs to, for the hub's rights check. `None` when
+    /// the record has no project (or is not here).
+    pub fn project_of(&self, tbl: &str, record: u64) -> Option<ProjectId> {
+        let db = self.db.lock().unwrap();
+        let sql = match tbl {
+            table::MEMORIES => "SELECT project_id FROM memories WHERE id = ?1",
+            table::PROJECTS => "SELECT id FROM projects WHERE id = ?1",
+            table::ARTIFACTS | table::ARTIFACT_VERSIONS => {
+                "SELECT project_id FROM artifacts WHERE id = ?1"
+            }
+            table::THREADS => "SELECT project_id FROM threads WHERE id = ?1",
+            table::THREAD_MESSAGES => {
+                "SELECT t.project_id FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?1"
+            }
+            table::DECISIONS => {
+                "SELECT t.project_id FROM decisions d JOIN threads t ON t.id = d.thread_id WHERE d.id = ?1"
+            }
+            table::CHAT_LINES => "SELECT project_id FROM chat_lines WHERE id = ?1",
+            _ => return None,
+        };
+        db.query_row(sql, params![record as i64], |r| r.get::<_, Option<i64>>(0))
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+            .map(|p| ProjectId(p as u64))
     }
 
     /// Records a change made on this device.
@@ -431,6 +542,16 @@ impl SqliteStore {
                 db.execute(
                     "INSERT OR IGNORE INTO chat_lines (id, project_id, data) VALUES (?1, ?2, ?3)",
                     params![id, p["project"].as_i64().unwrap_or_default(), p.to_string()],
+                )?;
+            }
+            (table::SETTINGS, Op::Put) => {
+                let (Some(ns), Some(key)) = (p["namespace"].as_str(), p["key"].as_str()) else {
+                    return Ok(false);
+                };
+                db.execute(
+                    "INSERT INTO shared_settings (id, namespace, key, value) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT (id) DO UPDATE SET value = excluded.value",
+                    params![id, ns, key, p["value"].to_string()],
                 )?;
             }
             (table::THREADS | table::DECISIONS, Op::Delete) => {

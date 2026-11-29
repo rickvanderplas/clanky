@@ -24,6 +24,17 @@ pub fn new_id() -> u64 {
     id.max(1)
 }
 
+/// The record id of a shared setting: a stable 53-bit hash of `namespace/key` (FNV-1a),
+/// so every device gives the same setting the same id.
+pub fn setting_record(namespace: &str, key: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in namespace.bytes().chain(*b"/").chain(key.bytes()) {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    (hash >> 11).max(1)
+}
+
 /// A device id: 16 random bytes as hex.
 pub fn new_device_id() -> String {
     let mut buf = [0u8; 16];
@@ -162,6 +173,10 @@ pub mod table {
     pub const DECISIONS: &str = "decisions";
     /// Append only.
     pub const CHAT_LINES: &str = "chat_lines";
+
+    /// Shared settings (ADR 0004 section 1); the record id comes from
+    /// [`super::setting_record`].
+    pub const SETTINGS: &str = "settings";
 
     /// Tables whose records are only ever added, so they never conflict.
     pub fn append_only(table: &str) -> bool {

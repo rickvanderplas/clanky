@@ -5,15 +5,18 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
+import { toolsSection } from "./settings-tools";
+import { toolsApi, type ToolsView } from "./tools-api";
 import { api, type AppInfo, type ConnectionsView, type ModuleStatus, type Preferences, type ProviderChoice, type Status } from "./bridge";
 
-type SectionId = "general" | "look" | "chat" | "connections" | "modules" | "about";
+type SectionId = "general" | "look" | "chat" | "connections" | "tools" | "modules" | "about";
 
 const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
   { id: "general", label: "General", subtitle: "How Clanky starts and behaves on your desktop." },
   { id: "look", label: "Appearance", subtitle: "How big Clanky is and how smoothly he moves." },
   { id: "chat", label: "Chat", subtitle: "When and how Clanky talks to you." },
   { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with." },
+  { id: "tools", label: "Tools", subtitle: "What Clanky may do on the web and on this computer." },
   { id: "modules", label: "Modules", subtitle: "The skills Clanky has. More arrive as modules." },
   { id: "about", label: "About", subtitle: "Version and licence." },
 ];
@@ -321,6 +324,19 @@ async function boot() {
     return children;
   }
 
+  let tools: ToolsView | null = null;
+  let toolsError = "";
+
+  const changeTools = async (call: () => Promise<ToolsView>) => {
+    try {
+      tools = await call();
+      toolsError = "";
+    } catch (err) {
+      toolsError = String(err);
+    }
+    if (section === "tools") void render();
+  };
+
   function modules(list: ModuleStatus[]): HTMLElement[] {
     return [
       el(
@@ -372,6 +388,7 @@ async function boot() {
       : section === "look" ? look()
       : section === "chat" ? chat()
       : section === "connections" ? connections(conn ?? (conn = await api.connections()))
+      : section === "tools" ? toolsSection({ el, row, toggle, segmented, textField, button }, tools ?? (tools = await toolsApi.view()), toolsError, (call) => void changeTools(call))
       : section === "modules" ? modules(await api.modules())
       : about();
     content.replaceChildren(...body);

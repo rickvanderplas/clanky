@@ -1,6 +1,7 @@
 //! Tauri shell: builds the module kernel from `clanky-core`, exposes it to the web UI
 //! through commands and forwards core events. All app logic lives in Rust; the web UI only draws.
 
+mod assistant;
 mod bridge;
 mod overlay;
 mod projects;
@@ -14,6 +15,7 @@ use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesServic
 use clanky_core::presence::PresenceModule;
 use clanky_core::status::StatusModule;
 use clanky_core::{FileStore, Kernel};
+use clanky_tools::ToolsModule;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
@@ -43,6 +45,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(PresenceModule::default())?;
     let database = app.path().app_data_dir()?.join("clanky.db");
     kernel.register(AgentModule::new().with_database(database))?;
+    kernel.register(ToolsModule::new())?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -96,6 +99,8 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .register_uri_scheme_protocol("artifact", |ctx, request| {
             projects::artifact_protocol(ctx.app_handle(), &request)
         })
@@ -106,6 +111,7 @@ pub fn run() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
+            assistant::install(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
@@ -147,6 +153,10 @@ pub fn run() {
             bridge::connections_set_api_key,
             bridge::connections_claude_login,
             bridge::connections_refresh,
+            assistant::tools_view,
+            assistant::tools_set,
+            assistant::tools_set_search_key,
+            assistant::tools_add_folder,
             projects::projects_open,
             projects::projects_glass,
             projects::projects_list,

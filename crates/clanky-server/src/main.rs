@@ -11,7 +11,9 @@
 
 use clanky_agent::{Assurance, Principal, Role, SqliteStore, UserId};
 use clanky_sync::hub::{Device, Hub, HubError};
-use clanky_sync::protocol::{ErrorBody, PairRequest, PushRequest, PushResponse, ServerStatus};
+use clanky_sync::protocol::{
+    ErrorBody, PairRequest, PushRequest, PushResponse, RenameRequest, ServerStatus,
+};
 use serde_json::json;
 use std::io::Read;
 use std::path::PathBuf;
@@ -121,6 +123,7 @@ fn hub_error(e: HubError) -> Response<std::io::Cursor<Vec<u8>>> {
         HubError::Unauthorized => 401,
         HubError::BadCode => 403,
         HubError::NotFound => 404,
+        HubError::BadRequest(_) => 400,
         HubError::Storage(_) => 500,
     };
     error(status, &e.to_string())
@@ -204,6 +207,13 @@ fn handle(hub: &Hub, mut request: Request) {
                         error(403, "only the owner pairs new devices")
                     }
                 }
+                (Method::Post, "/devices/rename") => match body::<RenameRequest>(&mut request) {
+                    Ok(r) => hub
+                        .rename(&me, &r.name)
+                        .map(|_| json_response(200, &json!({})))
+                        .unwrap_or_else(hub_error),
+                    Err(e) => error(400, &e),
+                },
                 (Method::Get, "/devices") => hub
                     .devices(&me)
                     .map(|d| json_response(200, &d))

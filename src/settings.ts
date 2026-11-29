@@ -5,15 +5,16 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
-import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
-type SectionId = "general" | "look" | "chat" | "connections" | "usage" | "modules" | "about";
+type SectionId = "general" | "look" | "chat" | "connections" | "sync" | "usage" | "modules" | "about";
 
 const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
   { id: "general", label: "General", subtitle: "How Clanky starts and behaves on your desktop." },
   { id: "look", label: "Appearance", subtitle: "How big Clanky is and how smoothly he moves." },
   { id: "chat", label: "Chat", subtitle: "When and how Clanky talks to you." },
   { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with." },
+  { id: "sync", label: "Sync", subtitle: "Keep projects, memory, conversations, artifacts and settings the same on all your devices. Each device keeps its own copy and works offline." },
   { id: "usage", label: "Usage", subtitle: "What Clanky and its agents used, and how close you are to your Claude Code limits." },
   { id: "modules", label: "Modules", subtitle: "The skills Clanky has. More arrive as modules." },
   { id: "about", label: "About", subtitle: "Version and licence." },
@@ -610,6 +611,210 @@ async function boot() {
     ];
   }
 
+  // --- Sync ---
+
+  let sync: SyncView | null = null;
+  let syncDevices: SyncDevice[] = [];
+  let syncError = "";
+  let syncBusy = false;
+  let confirmRevoke: string | null = null;
+  let revokedNote = "";
+  let pairCode: string | null = null;
+
+  const clock = (secs: number) => new Date(secs * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const seen = (d: SyncDevice) => {
+    if (d.this_device) return "This device";
+    if (!d.last_seen) return "Not seen yet";
+    const diff = Date.now() / 1000 - d.last_seen;
+    if (diff < 120) return "Synced just now";
+    const day = new Date(d.last_seen * 1000);
+    const today = new Date();
+    const sameDay = day.toDateString() === today.toDateString();
+    const yesterday = new Date(today.getTime() - 86400000).toDateString() === day.toDateString();
+    return sameDay ? `Last seen today at ${clock(d.last_seen)}` : yesterday ? "Last seen yesterday" : `Last seen ${day.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
+  };
+
+  async function loadSync() {
+    sync = await api.syncView();
+    if (sync.connected) syncDevices = await api.syncDevices().catch(() => syncDevices);
+  }
+
+  function statusLine(v: SyncView): [string, string, "ok" | "warn" | "bad" | "busy"] {
+    const st = v.status;
+    switch (st.state) {
+      case "syncing":
+        return ["Syncing", "Sending and receiving changes.", "busy"];
+      case "up_to_date":
+        return ["Up to date", `Last synced at ${clock(st.at)}. Changes from your other devices arrive within seconds.`, "ok"];
+      case "offline":
+        return [`Offline since ${clock(st.since)}`, "Keep working. Changes stay on this device and go to the server when it is back.", "warn"];
+      case "revoked":
+        return ["This device was revoked", "The server no longer accepts it. Disconnect, then pair again with a new code.", "bad"];
+      case "error":
+        return ["Can’t sync with the server", `${st.why}. Check the server, then choose Sync now to try again.`, "bad"];
+      default:
+        return ["Not connected", "", "warn"];
+    }
+  }
+
+  function syncSection(v: SyncView): HTMLElement[] {
+    if (!v.connected) {
+      const address = textField("sync-addr", "", "https://clanky.home.arpa", () => {});
+      address.autocomplete = "off";
+      const code = textField("sync-code", "", "XXXX-XXXX", () => {});
+      code.autocomplete = "one-time-code";
+      code.classList.add("code-field");
+      code.addEventListener("input", () => (code.value = code.value.toUpperCase()));
+      const note = el("p", { class: "form-error", role: "alert" }, syncError);
+      note.hidden = !syncError;
+      const go = button("Connect", () => {
+        if (!address.value.trim() || !code.value.trim()) {
+          syncError = "Enter both the server address and the pairing code.";
+          void render();
+          return;
+        }
+        syncBusy = true;
+        syncError = "";
+        void render().then(async () => {
+          try {
+            sync = await api.syncConnect(address.value, code.value);
+            await loadSync();
+          } catch (e) {
+            syncError = String(e);
+          }
+          syncBusy = false;
+          void render();
+        });
+      });
+      go.disabled = syncBusy;
+      const form = el(
+        "section",
+        { class: "sync-form" },
+        el("h2", { class: "group" }, "Connect to a server"),
+        el("label", { class: "row-title", htmlFor: "sync-addr" }, "Server address"),
+        address,
+        el("label", { class: "row-title", htmlFor: "sync-code" }, "Pairing code"),
+        code,
+        el("span", { class: "row-desc" }, "Get a code on a device that is already paired (Settings, Sync, Pair a new device) or on the server itself. A code works once and expires after 10 minutes."),
+        note,
+        el("div", { class: "controls" }, go, ...(syncBusy ? [el("span", { class: "row-desc" }, "Connecting…")] : [])),
+      );
+      return [form];
+    }
+
+    const [title, text, kind] = statusLine(v);
+    const icon = kind === "busy" ? el("span", { class: "spin-dot", ariaHidden: "true" }) : statusIcon(kind);
+    const name = textField("sync-name", v.device_name, "This computer", (value) => {
+      if (value.trim() && value.trim() !== v.device_name) void api.syncRename(value).then(loadSync).then(render).catch((e) => ((syncError = String(e)), render()));
+    });
+
+    const devices = el(
+      "div",
+      { class: "rows" },
+      ...syncDevices.map((d) => {
+        const label = d.this_device ? `${d.name} (this device)` : d.name;
+        const line = el("div", { class: "row" }, el("div", { class: "row-text" }, el("span", { class: "row-title" }, label), el("span", { class: "row-desc" }, seen(d))));
+        if (!d.this_device) {
+          const ask = el("button", { type: "button", class: "link-btn" }, "Revoke");
+          ask.setAttribute("aria-label", `Revoke ${d.name}`);
+          ask.addEventListener("click", () => {
+            confirmRevoke = d.id;
+            void render();
+          });
+          line.append(ask);
+        }
+        if (confirmRevoke !== d.id) return line;
+        return el(
+          "div",
+          {},
+          line,
+          el(
+            "div",
+            { class: "confirm msg-in" },
+            el("span", {}, `${d.name} stops syncing right away and has to be paired again to come back. Its own copy stays on that device.`),
+            Object.assign(
+              button(`Revoke ${d.name}`, async () => {
+                try {
+                  await api.syncRevoke(d.id);
+                  revokedNote = `${d.name} was revoked.`;
+                } catch (e) {
+                  syncError = String(e);
+                }
+                confirmRevoke = null;
+                await loadSync();
+                void render();
+              }),
+              { className: "btn danger" },
+            ),
+            el("button", { type: "button", class: "link-btn", onclick: () => ((confirmRevoke = null), void render()) }, "Cancel"),
+          ),
+        );
+      }),
+    );
+
+    const pair = pairCode
+      ? el(
+          "div",
+          { class: "pair-box msg-in" },
+          el(
+            "div",
+            { class: "pair-code" },
+            el("span", { class: "row-desc" }, "Pairing code"),
+            Object.assign(el("span", { class: "pair-value" }, pairCode), { ariaLabel: `Pairing code ${pairCode.split("").join(" ")}` }),
+            el("span", { class: "row-desc" }, "Works once. Expires in 10 minutes."),
+          ),
+          el("p", {}, `On the new device, open Settings, then Sync, and enter this code with the address ${v.address}.`),
+          el("button", { type: "button", class: "link-btn", onclick: () => ((pairCode = null), void render()) }, "Hide code"),
+        )
+      : el(
+          "div",
+          { class: "controls" },
+          button("Pair a new device", async () => {
+            try {
+              pairCode = await api.syncNewCode();
+            } catch (e) {
+              syncError = String(e);
+            }
+            void render();
+          }, true),
+        );
+
+    return [
+      el(
+        "div",
+        { class: "rows" },
+        row(v.server_name || "Server", v.address, button("Sync now", () => void api.syncNow(), true)),
+        el("div", { class: "row", role: "status" }, el("div", { class: "row-text status-line" }, icon, el("div", {}, el("span", { class: "row-title" }, title), el("span", { class: "row-desc" }, text)))),
+        row("This device's name", "How it shows up on your other devices.", name, "sync-name"),
+      ),
+      ...(syncError ? [el("p", { class: "form-error", role: "alert" }, syncError)] : []),
+      el("h2", { class: "group" }, "Devices"),
+      devices,
+      ...(revokedNote ? [el("p", { class: "note-copper", role: "status" }, revokedNote)] : []),
+      pair,
+      el(
+        "div",
+        { class: "sync-foot" },
+        el("p", { class: "row-desc" }, "API keys and other secrets stay on each device. They are never sent to the server, so set them up again on every device that needs them."),
+        el(
+          "button",
+          {
+            type: "button",
+            class: "link-btn",
+            onclick: async () => {
+              await api.syncDisconnect().catch((e) => (syncError = String(e)));
+              pairCode = null;
+              syncDevices = [];
+              await loadSync();
+              void render();
+            },
+          },
+          "Disconnect this device",
+        ),
+      ),
+    ];
+  }
+
   async function render() {
     nav.replaceChildren(
       ...SECTIONS.map((s) => {
@@ -618,6 +823,11 @@ async function boot() {
         b.addEventListener("click", () => {
           section = s.id;
           if (s.id === "usage") usageReport = null;
+          if (s.id === "sync") {
+            sync = null;
+            syncError = "";
+            revokedNote = "";
+          }
           void render();
         });
         return b;
@@ -631,12 +841,17 @@ async function boot() {
       : section === "look" ? look()
       : section === "chat" ? chat()
       : section === "connections" ? connections(conn ?? (conn = await api.connections()))
+      : section === "sync" ? syncSection(sync ?? (await loadSync(), sync!))
       : section === "usage" ? usage(usageReport ?? (usageReport = await api.usageReport(usageDays)))
       : section === "modules" ? modules(await api.modules())
       : about();
     content.replaceChildren(...body);
   }
 
+  await api.onSyncStatus((v) => {
+    sync = v;
+    if (section === "sync") void loadSync().then(render);
+  });
   await api.onPrefs((p) => {
     prefs = p;
     void render();

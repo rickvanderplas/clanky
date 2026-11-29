@@ -8,6 +8,7 @@
 //! | `GET /sync/pull?after=<seq>&wait=<secs>` | | [`PullResponse`] |
 //! | `POST /pairing-codes` | | [`PairingCode`] |
 //! | `GET /devices` | | `[`[`DeviceInfo`]`]` |
+//! | `POST /devices/rename` | [`RenameRequest`] | |
 //! | `DELETE /devices/<id>` | | |
 //! | `GET /status` | | [`ServerStatus`] |
 //!
@@ -73,6 +74,12 @@ pub struct DeviceInfo {
     /// Unix seconds of the last request, 0 when never seen.
     pub last_seen: u64,
     pub this_device: bool,
+}
+
+/// Renames the calling device.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameRequest {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

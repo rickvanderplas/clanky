@@ -345,6 +345,20 @@ header {
   }
 }
 
+/* Speech bubble: only Clanky's latest reply, in full. Hover turns it into the chat. */
+.bubble.speech header,
+.bubble.speech .chips,
+.bubble.speech .well {
+  display: none;
+}
+
+.bubble.speech .log {
+  /* Room for a whole reply; replies are kept short, so this rarely scrolls. */
+  max-height: 440px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
 .chips {
   position: relative;
   display: flex;

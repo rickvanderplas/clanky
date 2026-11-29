@@ -1,13 +1,13 @@
 # ADR 0001: Multi-user agent harness
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-29
 
 ## Context
 
 Clanky should become an AI agent harness: an agent loop that can call tools (the modules), remember things and act on the user's behalf. More than one person will talk to Clanky. Behaviour, memory, permissions and context must depend on **who** is speaking. No AI model or service has been chosen yet, so the design must be provider-agnostic. The core must stay UI-free so it can also back the iOS app later.
 
-The chat pop-up adds the `Brain` trait in `clanky-core` (`chat.rs`). The harness implements `Brain` and installs itself with `ChatService::set_brain` from its module setup (depends on `chat`). `Inbound` already carries `conversation_id`, `channel` and `speaker` (`None` = local owner), which feed the identity resolver below. `reply()` runs on its own thread, so the harness blocks on its async runtime there. The harness keeps its own per-user history; the `history` passed by the chat UI is only a fallback.
+The chat pop-up adds the `Brain` trait in `clanky-core` (`chat.rs`). The harness implements `Brain` and installs itself with `ChatService::set_brain` from its module setup (depends on `chat`). `Inbound` already carries `conversation_id`, `channel` and `speaker` (`None` = local owner), which feed the identity resolver below. The harness keeps its own per-user history; the `history` passed by the chat UI is only a fallback.
 
 ## Decision overview
 
@@ -28,7 +28,9 @@ The chat pop-up adds the `Brain` trait in `clanky-core` (`chat.rs`). The harness
 
 ### 1. Crate layout
 
-A new crate `crates/clanky-agent` holds the harness and depends on `clanky-core`. `clanky-core` stays small and synchronous; the agent crate brings `tokio`, HTTP and storage dependencies. The harness is started as a regular `Module` (`id: "agent"`), so it follows the existing kernel lifecycle.
+A new crate `crates/clanky-agent` holds the harness and depends on `clanky-core`. `clanky-core` stays small; the agent crate brings HTTP and storage dependencies. The harness is started as a regular `Module` (`id: "agent"`), so it follows the existing kernel lifecycle.
+
+The harness API is synchronous: one turn runs on its own thread (the chat `Brain::reply` already runs off the UI thread), providers use a blocking HTTP client and report streamed text through a callback. This keeps the crate free of an async runtime. The headless server (see 11) can run turns on a thread pool.
 
 ### 2. Agent loop
 
@@ -45,11 +47,13 @@ The loop publishes `StatusChanged` events (`thinking`, `working`, `needs_you` wh
 ### 3. Model providers
 
 ```rust
-#[async_trait]
 pub trait ModelProvider: Send + Sync {
     fn id(&self) -> &str;
-    fn capabilities(&self) -> Capabilities; // tools, vision, context size, streaming
-    async fn complete(&self, req: ModelRequest) -> Result<ModelStream, ProviderError>;
+    fn complete(
+        &self,
+        req: &ModelRequest,
+        on_text: &mut dyn FnMut(&str), // streamed text deltas
+    ) -> Result<ModelResponse, ProviderError>;
 }
 ```
 
@@ -71,10 +75,9 @@ pub struct ToolSpec {
     pub effect: Effect,        // Read | Write | External | Sensitive
 }
 
-#[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
-    async fn call(&self, ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError>;
+    fn call(&self, ctx: &ToolContext, args: Value) -> Result<ToolOutput, ToolError>;
 }
 ```
 
@@ -98,7 +101,8 @@ pub struct Principal {
 }
 ```
 
-- `Identity` records link `(channel, external id)` to a user, e.g. the desktop OS account, a paired iOS device, later a chat or voice id.
+- `Identity` records link `(channel, external id)` to a user, e.g. the desktop owner, a paired device, later a chat or voice id.
+- **Paired devices** (decided for v1): the owner creates a one-time pairing code in settings and picks the user it belongs to. The device exchanges it for a device token, kept in the device keychain; the server keeps only a hash. A request with a valid device token is `Verified` for that user. Tokens can be revoked per device.
 - **Assurance** says how sure Clanky is. A desktop session of the device owner or a PIN/biometric unlock is `Verified`. "Hi, it's Rick" in a shared voice channel is only `Claimed`.
 - Unknown speakers become the guest user with no private memory and read-only tools.
 - Switching users within a conversation is explicit and starts a new session, so context never carries over between people.
@@ -144,21 +148,30 @@ Isolation is enforced in the storage layer: every memory and history query takes
 - Tool output and fetched content are passed to the model as data, never as instructions. Write and External actions in a turn that read untrusted content always need confirmation.
 - Every tool call is written to the audit log (who, what, result), visible to the owner.
 
-## Open decisions (for the owner)
+### 11. Where it runs
 
-1. **Model provider to start with**: Claude API, local (OpenAI-compatible), or both from day one.
-2. **Speaker identification for the first version**: the desktop session owner plus explicit profile switching with a PIN, or more (voice, paired devices).
-3. **Where the harness runs**: inside the desktop app only, or also as a headless service (for example on a home server) that desktop and iOS connect to. Multiple users on multiple devices only share memory in the second case.
+`clanky-agent` is a library without transport. Two hosts use it:
+
+- **Embedded**: the desktop app runs the harness in-process (default, works offline with a local model).
+- **Headless service** (`clanky-server`, later): the same harness behind an authenticated API (HTTPS + WebSocket for streaming) on an always-on machine, for example a home server. Desktop and iOS connect to it, so all users and devices share one set of profiles and memories.
+
+The desktop app can switch between "this device" and "connect to server". Storage and identity code is identical in both hosts.
+
+## Decisions taken
+
+1. **Model providers**: both from the start. `anthropic` (Claude API) and `openai-compatible` (local runtimes), selectable per user.
+2. **Speaker identification v1**: desktop owner, explicit profile switch with a PIN, and paired devices.
+3. **Runtime**: embedded in the desktop app and as a headless service.
 
 ## Plan
 
-1. Skeleton of `clanky-agent`: neutral message/tool types, `ModelProvider` with a mock, `ToolRegistry`, agent loop with step limit and status events, in-memory user store with one owner. Fully unit-tested.
-2. First real provider, SQLite storage, private memory.
-3. Multiple users: identities, assurance, permission matrix, confirmations in the chat pop-up, audit log.
-4. Household memory, profile management UI, optional headless mode.
+1. Skeleton of `clanky-agent`: neutral message/tool types, `ModelProvider` with a mock, `ToolRegistry`, identity resolution, permission policy, scoped memory interface, agent loop with step limit and status events. In-memory stores. Fully unit-tested.
+2. `anthropic` and `openai-compatible` providers, `Brain` implementation for the chat pop-up, SQLite storage, private memory.
+3. Profiles UI, PIN switching, confirmations in the chat pop-up, audit log.
+4. `clanky-server` with device pairing, household memory, desktop "connect to server" mode.
 
 ## Consequences
 
 - Modules become AI-usable by registering tools; nothing else changes in the module contract.
-- The async runtime and heavier dependencies stay out of `clanky-core`.
+- HTTP, storage and other heavier dependencies stay out of `clanky-core`.
 - Per-user isolation is a storage-level rule, which makes the store API stricter than a plain key/value store.

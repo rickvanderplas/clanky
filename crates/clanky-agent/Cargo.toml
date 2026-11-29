@@ -1,0 +1,12 @@
+[package]
+name = "clanky-agent"
+description = "Multi-user agent harness for Clanky: agent loop, model providers, tools, identities, permissions and memory."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clanky-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

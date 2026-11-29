@@ -1,0 +1,324 @@
+//! Scoped memory. Every read and write takes a [`UserScope`], which can only be built
+//! from a [`Principal`], so code cannot reach another user's private memories.
+
+use crate::identity::{Principal, Role, UserId};
+use crate::tool::{Effect, Tool, ToolContext, ToolError, ToolSpec};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    /// Visible to one user only.
+    Private,
+    /// Shared by all verified members of the household.
+    Household,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memory {
+    pub id: u64,
+    pub scope: Scope,
+    /// Author; for private memories also the only reader.
+    pub owner: UserId,
+    pub text: String,
+    pub created: SystemTime,
+}
+
+/// What a principal may see and change. Fields are private on purpose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserScope {
+    user: UserId,
+    private: bool,
+    household_read: bool,
+    household_write: bool,
+}
+
+impl UserScope {
+    pub fn of(p: &Principal) -> Self {
+        let trusted = p.is_verified() && p.role != Role::Guest;
+        Self {
+            user: p.user.clone(),
+            private: trusted,
+            household_read: trusted,
+            household_write: trusted && matches!(p.role, Role::Owner | Role::Member),
+        }
+    }
+
+    pub fn user(&self) -> &UserId {
+        &self.user
+    }
+
+    fn can_read(&self, m: &Memory) -> bool {
+        match m.scope {
+            Scope::Private => self.private && m.owner == self.user,
+            Scope::Household => self.household_read,
+        }
+    }
+
+    fn can_write(&self, scope: Scope) -> bool {
+        match scope {
+            Scope::Private => self.private,
+            Scope::Household => self.household_write,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryError(pub String);
+
+impl fmt::Display for MemoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MemoryError {}
+
+pub trait MemoryStore: Send + Sync {
+    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError>;
+    /// Memories visible to `who` that best match `query`; an empty query returns the newest.
+    fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory>;
+    /// Deletes a memory `who` can see and is allowed to change. Returns false if not found.
+    fn forget(&self, who: &UserScope, id: u64) -> Result<bool, MemoryError>;
+    /// Administrative: removes every private memory of a deleted user.
+    fn purge_user(&self, user: &UserId) -> usize;
+}
+
+#[derive(Default)]
+pub struct InMemoryStore {
+    inner: Mutex<(u64, Vec<Memory>)>,
+}
+
+impl InMemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+impl MemoryStore for InMemoryStore {
+    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError> {
+        if !who.can_write(scope) {
+            return Err(MemoryError(format!(
+                "not allowed to write {scope:?} memory"
+            )));
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MemoryError("memory text is empty".into()));
+        }
+        let mut inner = self.inner.lock().unwrap();
+        inner.0 += 1;
+        let memory = Memory {
+            id: inner.0,
+            scope,
+            owner: who.user.clone(),
+            text: text.to_string(),
+            created: SystemTime::now(),
+        };
+        inner.1.push(memory.clone());
+        Ok(memory)
+    }
+
+    fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory> {
+        let query = words(query);
+        let inner = self.inner.lock().unwrap();
+        let mut hits: Vec<(usize, &Memory)> = inner
+            .1
+            .iter()
+            .filter(|m| who.can_read(m))
+            .map(|m| {
+                let text = words(&m.text);
+                (query.iter().filter(|q| text.contains(q)).count(), m)
+            })
+            .filter(|(score, _)| query.is_empty() || *score > 0)
+            .collect();
+        hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
+        hits.into_iter()
+            .take(limit)
+            .map(|(_, m)| m.clone())
+            .collect()
+    }
+
+    fn forget(&self, who: &UserScope, id: u64) -> Result<bool, MemoryError> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(pos) = inner.1.iter().position(|m| m.id == id && who.can_read(m)) else {
+            return Ok(false);
+        };
+        if !who.can_write(inner.1[pos].scope) {
+            return Err(MemoryError("not allowed to delete this memory".into()));
+        }
+        inner.1.remove(pos);
+        Ok(true)
+    }
+
+    fn purge_user(&self, user: &UserId) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let before = inner.1.len();
+        inner
+            .1
+            .retain(|m| !(m.scope == Scope::Private && &m.owner == user));
+        before - inner.1.len()
+    }
+}
+
+/// `memory_remember`: lets the model save a fact for the current speaker.
+pub struct RememberTool {
+    store: Arc<dyn MemoryStore>,
+    spec: ToolSpec,
+}
+
+impl RememberTool {
+    pub fn new(store: Arc<dyn MemoryStore>) -> Self {
+        Self {
+            store,
+            spec: ToolSpec {
+                name: "memory_remember".into(),
+                description: "Save a short fact about the current user for later \
+                              conversations. Use scope \"household\" only for facts that \
+                              everyone in the household may know."
+                    .into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "scope": {"type": "string", "enum": ["private", "household"]}
+                    },
+                    "required": ["text"]
+                }),
+                effect: Effect::Write,
+            },
+        }
+    }
+}
+
+impl Tool for RememberTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    fn call(&self, ctx: &ToolContext, input: Value) -> Result<String, ToolError> {
+        let text = input["text"].as_str().ok_or("missing \"text\"")?;
+        let scope = match input["scope"].as_str() {
+            None | Some("private") => Scope::Private,
+            Some("household") => Scope::Household,
+            Some(other) => return Err(format!("unknown scope \"{other}\"").into()),
+        };
+        let m = self
+            .store
+            .remember(&UserScope::of(ctx.principal), scope, text)
+            .map_err(|e| ToolError(e.0))?;
+        Ok(format!("Saved memory {}.", m.id))
+    }
+}
+
+/// `memory_recall`: searches the current speaker's memories.
+pub struct RecallTool {
+    store: Arc<dyn MemoryStore>,
+    spec: ToolSpec,
+}
+
+impl RecallTool {
+    pub fn new(store: Arc<dyn MemoryStore>) -> Self {
+        Self {
+            store,
+            spec: ToolSpec {
+                name: "memory_recall".into(),
+                description: "Search saved facts about the current user and household.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"]
+                }),
+                effect: Effect::Read,
+            },
+        }
+    }
+}
+
+impl Tool for RecallTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    fn call(&self, ctx: &ToolContext, input: Value) -> Result<String, ToolError> {
+        let query = input["query"].as_str().unwrap_or_default();
+        let hits = self.store.recall(&UserScope::of(ctx.principal), query, 10);
+        if hits.is_empty() {
+            return Ok("No matching memories.".into());
+        }
+        Ok(hits
+            .iter()
+            .map(|m| format!("- {}", m.text))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::Assurance;
+
+    fn p(id: &str, role: Role, assurance: Assurance) -> Principal {
+        Principal {
+            user: UserId::new(id),
+            role,
+            assurance,
+            display_name: id.into(),
+        }
+    }
+
+    #[test]
+    fn private_memories_never_cross_users() {
+        let store = InMemoryStore::new();
+        let a = UserScope::of(&p("a", Role::Owner, Assurance::Verified));
+        let b = UserScope::of(&p("b", Role::Member, Assurance::Verified));
+        let a_claimed = UserScope::of(&p("a", Role::Owner, Assurance::Claimed));
+        let guest = UserScope::of(&Principal::guest());
+
+        let secret = store
+            .remember(&a, Scope::Private, "A likes dark coffee")
+            .unwrap();
+        store
+            .remember(&b, Scope::Household, "The wifi router is in the hall")
+            .unwrap();
+
+        assert_eq!(store.recall(&a, "coffee", 5).len(), 1);
+        assert!(store.recall(&b, "coffee", 5).is_empty());
+        assert!(store.recall(&a_claimed, "coffee", 5).is_empty());
+        assert!(store.recall(&guest, "", 5).is_empty());
+        assert_eq!(store.recall(&a, "wifi router", 5).len(), 1);
+
+        assert_eq!(store.forget(&b, secret.id), Ok(false));
+        assert!(store.remember(&guest, Scope::Private, "x").is_err());
+        assert_eq!(store.purge_user(&UserId::new("a")), 1);
+        assert!(store.recall(&a, "coffee", 5).is_empty());
+    }
+
+    #[test]
+    fn children_read_but_do_not_write_household_memory() {
+        let store = InMemoryStore::new();
+        let kid = UserScope::of(&p("kid", Role::Child, Assurance::Verified));
+        let owner = UserScope::of(&p("o", Role::Owner, Assurance::Verified));
+        let shared = store
+            .remember(&owner, Scope::Household, "Dinner is at six")
+            .unwrap();
+        assert!(store.remember(&kid, Scope::Household, "No school").is_err());
+        assert!(store
+            .remember(&kid, Scope::Private, "Likes dinosaurs")
+            .is_ok());
+        assert_eq!(store.recall(&kid, "dinner", 5).len(), 1);
+        assert!(store.forget(&kid, shared.id).is_err());
+    }
+}

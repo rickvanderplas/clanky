@@ -339,6 +339,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "clanky-agent"
+version = "0.1.0"
+dependencies = [
+ "clanky-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clanky-core"
 version = "0.1.0"
 dependencies = [

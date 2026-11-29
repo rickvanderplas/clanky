@@ -69,7 +69,7 @@ Model choice is a setting with a per-user override, so for example a guest can b
 
 ```rust
 pub struct ToolSpec {
-    pub name: String,          // "<module>.<action>", e.g. "status.set"
+    pub name: String,          // "<module>_<action>", e.g. "status_set"
     pub description: String,
     pub input_schema: Value,   // JSON Schema
     pub effect: Effect,        // Read | Write | External | Sensitive
@@ -87,7 +87,7 @@ The agent module provides a `ToolRegistry` service. Any module that wants to be 
 ctx.require::<ToolRegistry>()?.register(ctx.id, MyTool::new())?;
 ```
 
-Tools are removed automatically when their module stops (same ownership rule as services). `ToolContext` carries the `Principal`, so a tool always knows on whose behalf it runs. External tool servers (MCP) can later be added as an adapter that turns remote tools into `Tool`s.
+Tool names use only `a-z0-9_-` (at most 64 characters) so every provider accepts them. A module removes its tools with `remove_owned_by` in `teardown`. `ToolContext` carries the `Principal`, so a tool always knows on whose behalf it runs. External tool servers (MCP) can later be added as an adapter that turns remote tools into `Tool`s.
 
 ### 5. Who is speaking
 

@@ -1,0 +1,27 @@
+//! Multi-user agent harness for Clanky.
+//!
+//! One [`Agent`] turn resolves who is speaking ([`identity`]), builds a context with that
+//! person's memories ([`memory`]) and the tools they may use ([`tool`], [`policy`]), then
+//! loops between a [`provider::ModelProvider`] and the tools until the model answers.
+//! The design is described in `docs/adr/0001-agent-harness.md`.
+//!
+//! The API is synchronous: a turn runs on the caller's thread and streams text through a
+//! callback, so this crate needs no async runtime.
+
+pub mod agent;
+pub mod identity;
+pub mod memory;
+pub mod message;
+pub mod module;
+pub mod policy;
+pub mod provider;
+pub mod tool;
+
+pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
+pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
+pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
+pub use message::{Message, ToolCall};
+pub use module::AgentModule;
+pub use policy::{Decision, Policy};
+pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
+pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};

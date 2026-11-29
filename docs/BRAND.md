@@ -1,0 +1,139 @@
+# Clanky brand guidelines
+
+Clanky is a small steampunk robot who lives on your desktop. The interface around him is modern and calm, with a steampunk wink: copper, anthracite and a couple of screw heads. It is never a full Victorian costume.
+
+The look is called **copper glass**: warm anthracite glass with a copper rim, floating over whatever is on the desktop.
+
+## Principles
+
+1. **Clanky is the character, the UI is the instrument.** The sprite carries the personality. Panels stay quiet so he stands out.
+2. **One wink, not a costume.** Copper rim, screw heads, a serif name. No gears on every surface, no parchment, no fake brass textures.
+3. **Glass, not paint.** Panels let the desktop show through, so Clanky feels like part of the screen rather than a window on top of it.
+4. **Plain words.** Clanky speaks in short, specific sentences. Buttons say what they do.
+5. **Motion answers something.** Things move when Clanky wants attention or when you act. Nothing loops just to look busy.
+
+## Colour
+
+### Core palette
+
+| Token | Hex | Use |
+|---|---|---|
+| `anthracite` | `#2E2826` | Solid panel colour; fallback when transparency is off |
+| `anthracite-deep` | `#221E1C` | Input wells, title bars, sidebars (solid) |
+| `copper` | `#C67B4B` | Rim, primary buttons, switches that are on, slider accent |
+| `copper-light` | `#E3A27A` | Copper on dark: the name "Clanky", links, values |
+| `copper-ink` | `#22140C` | Text on copper |
+| `cream` | `#EFE6D2` | Primary text; your own chat replies (filled) |
+| `muted` | `#C2B3A6` | Secondary text and descriptions |
+| `line` | `#4A3D35` | Hairline dividers |
+| `line-strong` | `#5A4A3F` | Control borders (segmented controls, switches, chips) |
+| `hover` | `#463A33` | Hover and selected background |
+
+Supporting values: copper hover `#D38A5A`, copper-light hover `#F0BC98`, placeholder text `#A89888`.
+
+### Contrast
+
+- `cream` and `muted` on `anthracite` pass WCAG AA for body text.
+- Text on copper is always `copper-ink`, never white.
+- Don't use colour alone to show a state. Switches also move their thumb; selected options also change fill.
+
+## Glass
+
+Every Clanky surface (chat bubble, settings window) is the same glass:
+
+| Layer | Value |
+|---|---|
+| Tint | `rgba(46, 40, 37, 0.58)` for the bubble, `0.64` for full windows |
+| Blur | `backdrop-filter: blur(18px) saturate(170%)` (22px for windows) |
+| Rim | `1px solid rgba(214, 140, 96, 0.6)` |
+| Top highlight | `inset 0 1px 0 rgba(255, 255, 255, 0.3)` |
+| Bottom edge | `inset 0 -1px 0 rgba(255, 255, 255, 0.07)` |
+| Sheen | soft white radial at the top-left (about 15%), copper radial `rgba(198, 123, 75, 0.3)` at the bottom-right |
+| Shadow | `0 18px 44px rgba(8, 10, 14, 0.5)` |
+| Inner well | `rgba(18, 14, 12, 0.42)` with a 1–2px inset shadow |
+
+Rules:
+
+- When the system asks for reduced transparency (`prefers-reduced-transparency`), drop the blur and use solid `anthracite`.
+- Keep the tint at 0.55 or above so text stays readable over busy windows. Don't make it clearer than that.
+- Only one layer of glass. Don't put glass on glass.
+
+## Typography
+
+| Role | Typeface | Notes |
+|---|---|---|
+| Clanky's name, screen titles | **Young Serif** (regular) | Used sparingly. The name "Clanky" is always Young Serif in `copper-light`. |
+| Everything else | **Schibsted Grotesk** (400, 500, 600, italic 400) | UI text, messages, buttons |
+
+Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's messages, 19–20 Clanky's name, 24 about screen, 32 screen titles.
+
+- Sentence case everywhere. No all-caps labels and no letter-spaced eyebrows.
+- No monospace in the UI. The only exception is code shown as code.
+- Use `font-variant-numeric: tabular-nums` for values that change, such as percentages.
+- Line height: 1.5 for messages and descriptions, 1.15 for titles.
+
+## Shape and spacing
+
+- Radius follows hierarchy: windows and the bubble 16px, inner wells 11px, buttons and chips 8px, switches 6px with a 3px thumb.
+- Settings are flat lists divided by `line` hairlines, not grids of cards.
+- Touch and click targets are at least 44px high (close buttons, inputs). Chips and segmented options are 36px.
+
+## The chat bubble
+
+- It always sits **under** Clanky and points up at him with a curved, comic-style tail. The tail is glass with a copper stroke.
+- Clanky's messages are plain text on the glass, with no bubble behind them. Your replies are `cream` blocks with `anthracite` text, aligned right, with radius `8 8 2 8`.
+- Header: "Clanky" in Young Serif, then his current state in `muted` ("has something to say", "is thinking", "is listening"), and a close button.
+- Suggested replies are outlined chips under the last message. Clicking one sends it.
+- The input sits in a sunken well with a copper **Send** button. Enter sends, Esc closes.
+- Two small slotted screw heads sit on the left edge of the bubble. That is the whole steampunk detail; don't add more.
+
+## Motion
+
+| Moment | Spec |
+|---|---|
+| Clanky wants to talk | Sprite switches to `waiting`, hops 5px (0.9s loop), and a copper "!" badge rocks ±8° |
+| Bubble opens | 420ms, `cubic-bezier(.2, .9, .3, 1.25)`, scale 0.55 → 1 from the tail, fade in |
+| Bubble closes | 180ms, `cubic-bezier(.4, 0, 1, 1)`, scale → 0.8, fade out |
+| New message | 260ms, slides up 6px and fades in |
+| Clanky is answering | Sprite switches to `thinking`; "Clanky is thinking..." in italic `muted` |
+| Switches | Thumb slides in 280ms with a slight overshoot |
+
+- The nudge lasts about 1.3s, then the bubble opens and Clanky "types" for about 0.8s.
+- With `prefers-reduced-motion`, remove the hop, the overshoot and the badge rock. Use fades only.
+- Nothing else animates by itself.
+
+## Clanky (the sprite)
+
+- Sprites are 96×96 frames at 60fps. See [SPRITES-MANIFEST.md](SPRITES-MANIFEST.md).
+- Show him at native size, or scaled smoothly (75–150%). Don't use pixelated scaling and don't sharpen.
+- Use the status that matches what is happening: `idle` by default, `waiting` (needs you) when he wants to talk, `thinking` while he answers.
+- Don't recolour, crop, outline or put a glow behind him. Give him space: the bubble starts about 20px below his feet.
+
+## Icons
+
+- Thin stroke icons (about 2px at 24px), round caps, in `currentColor`.
+- Only where a word would be worse, such as close and window controls. Buttons with text don't get icons.
+- No emoji in the UI.
+
+## Voice
+
+Clanky talks like a capable colleague: short, specific and helpful, a little warm. He doesn't joke at your expense and doesn't sell.
+
+| Do | Don't |
+|---|---|
+| "Your meeting starts in 10 minutes. Want me to open your notes?" | "Heads up!! Meeting time!" |
+| "The build finished, but 2 tests failed. Want a summary of what broke?" | "Oops, something went wrong." |
+| Buttons: "Open notes", "Snooze 5 min", "Send" | Buttons: "OK", "Submit", "Let's go" |
+
+All UI text is in English and in sentence case.
+
+## Avoid
+
+These make an interface look generated. Don't use them:
+
+- Glowing status dots, neon accents and dot-grid backgrounds
+- Monospace or all-caps labels, tracked-out eyebrows, numbered menus ("01 — General")
+- Pills on everything, gradient hairlines, gradient washes as decoration
+- Grids of identical rounded cards with the same soft shadow
+- Meta strings joined with middle dots, or arrows appended to button text
+- Emoji as icons

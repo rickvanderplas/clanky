@@ -1,6 +1,7 @@
 {
   "name": "clanky",
   "private": true,
+  "license": "AGPL-3.0-only",
   "version": "0.1.0",
   "type": "module",
   "description": "Clanky web UI: thin renderer for the Rust core.",

@@ -121,7 +121,7 @@ pub struct Artifact {
 ```
 
 - **Tools**: `artifact_create { title, kind, content }`, `artifact_update { id, content | edits }`, `artifact_read`, `artifact_list` (effect `Write` for create/update, `Read` otherwise). Coding agents reach them over the same MCP server.
-- **Storage**: content as files under `<app data>/artifacts/<id>/v<n>.<ext>`, metadata in SQLite. Every update is a new version; rollback picks an older one. Artifacts are on the user's device only (or on the headless service when that hosts the user).
+- **Storage**: metadata and the content of every version in the same SQLite database (`artifacts`, `artifact_versions`). Every update is a new version; rollback picks an older one. Artifacts are on the user's device only (or on the headless service when that hosts the user).
 - **Rendering**: Markdown, SVG, Mermaid and code render in Clanky's own UI. HTML renders in an isolated view:
   - Served from a custom protocol (`clanky-artifact://<id>/<version>/`) in a separate webview or a sandboxed iframe (`sandbox="allow-scripts"`, no `allow-same-origin`), so the page has an opaque origin.
   - No Tauri IPC: the artifact webview gets no capabilities, so page scripts cannot call Rust commands.

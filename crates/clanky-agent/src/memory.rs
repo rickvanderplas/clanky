@@ -82,11 +82,12 @@ impl UserScope {
         self.project.map(|(id, _)| id)
     }
 
+    /// Who this scope belongs to.
     pub fn user(&self) -> &UserId {
         &self.user
     }
 
-    fn can_read(&self, m: &Memory) -> bool {
+    pub(crate) fn can_read(&self, m: &Memory) -> bool {
         match m.scope {
             Scope::Private => self.private && m.owner == self.user,
             Scope::Household => self.household_read,
@@ -94,7 +95,7 @@ impl UserScope {
         }
     }
 
-    fn can_write(&self, scope: Scope) -> bool {
+    pub(crate) fn can_write(&self, scope: Scope) -> bool {
         match scope {
             Scope::Private => self.private,
             Scope::Household => self.household_write,
@@ -137,6 +138,35 @@ impl InMemoryStore {
     }
 }
 
+/// The memories `who` may read that best match `query`; shared by every store.
+pub(crate) fn rank<'a>(
+    memories: impl Iterator<Item = &'a Memory>,
+    who: &UserScope,
+    query: &str,
+    limit: usize,
+) -> Vec<Memory> {
+    let query = words(query);
+    let mut hits: Vec<(usize, &Memory)> = memories
+        .filter(|m| who.can_read(m))
+        .map(|m| {
+            let text = words(&m.text);
+            (query.iter().filter(|q| text.contains(q)).count(), m)
+        })
+        .filter(|(score, _)| query.is_empty() || *score > 0)
+        .collect();
+    // Best match first; on a tie, project memories before personal ones, then newest.
+    let in_project = |m: &Memory| matches!(m.scope, Scope::Project(_));
+    hits.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(in_project(b.1).cmp(&in_project(a.1)))
+            .then(b.1.id.cmp(&a.1.id))
+    });
+    hits.into_iter()
+        .take(limit)
+        .map(|(_, m)| m.clone())
+        .collect()
+}
+
 fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() > 2)
@@ -169,29 +199,8 @@ impl MemoryStore for InMemoryStore {
     }
 
     fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory> {
-        let query = words(query);
         let inner = self.inner.lock().unwrap();
-        let mut hits: Vec<(usize, &Memory)> = inner
-            .1
-            .iter()
-            .filter(|m| who.can_read(m))
-            .map(|m| {
-                let text = words(&m.text);
-                (query.iter().filter(|q| text.contains(q)).count(), m)
-            })
-            .filter(|(score, _)| query.is_empty() || *score > 0)
-            .collect();
-        // Best match first; on a tie, project memories before personal ones, then newest.
-        let in_project = |m: &Memory| matches!(m.scope, Scope::Project(_));
-        hits.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then(in_project(b.1).cmp(&in_project(a.1)))
-                .then(b.1.id.cmp(&a.1.id))
-        });
-        hits.into_iter()
-            .take(limit)
-            .map(|(_, m)| m.clone())
-            .collect()
+        rank(inner.1.iter(), who, query, limit)
     }
 
     fn forget(&self, who: &UserScope, id: u64) -> Result<bool, MemoryError> {

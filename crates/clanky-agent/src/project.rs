@@ -4,6 +4,7 @@
 //! [`ProjectService`] checks every call against the caller's project role, so code
 //! cannot read or change a project the speaker is not a member of.
 
+use crate::artifact::ArtifactStore;
 use crate::identity::{Principal, Role, UserId};
 use crate::memory::MemoryStore;
 use serde::{Deserialize, Serialize};
@@ -113,6 +114,42 @@ impl Project {
     }
 }
 
+/// What a coding agent gets from a project (ADR 0003, section 5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectContext {
+    pub project: ProjectId,
+    pub name: String,
+    /// The owner's instructions; empty when there are none.
+    pub instructions: String,
+    /// The first linked repository: the coding agent works in a worktree of it.
+    pub repo: Option<PathBuf>,
+    /// Other linked repositories and folders, readable by the agent.
+    pub extra_dirs: Vec<PathBuf>,
+}
+
+impl ProjectContext {
+    pub fn of(project: &Project) -> Self {
+        let mut repo = None;
+        let mut extra_dirs = Vec::new();
+        for source in &project.sources {
+            match source {
+                Source::Repo { path, .. } if repo.is_none() => repo = Some(path.clone()),
+                Source::Repo { path, .. } | Source::Folder { path } => {
+                    extra_dirs.push(path.clone())
+                }
+                Source::File { .. } => {}
+            }
+        }
+        Self {
+            project: project.id,
+            name: project.name.clone(),
+            instructions: project.instructions.clone(),
+            repo,
+            extra_dirs,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectError {
     NotFound,
@@ -198,11 +235,22 @@ impl ProjectStore for InMemoryProjects {
 pub struct ProjectService {
     store: Arc<dyn ProjectStore>,
     memory: Arc<dyn MemoryStore>,
+    artifacts: Option<Arc<dyn ArtifactStore>>,
 }
 
 impl ProjectService {
     pub fn new(store: Arc<dyn ProjectStore>, memory: Arc<dyn MemoryStore>) -> Self {
-        Self { store, memory }
+        Self {
+            store,
+            memory,
+            artifacts: None,
+        }
+    }
+
+    /// Deleting a project also deletes its artifacts from `artifacts`.
+    pub fn with_artifacts(mut self, artifacts: Arc<dyn ArtifactStore>) -> Self {
+        self.artifacts = Some(artifacts);
+        self
     }
 
     /// Creates a project owned by `who`. Owners and members may create projects.
@@ -324,11 +372,14 @@ impl ProjectService {
         Ok(project)
     }
 
-    /// Deletes the project and all of its memory.
+    /// Deletes the project with all of its memory and artifacts.
     pub fn delete(&self, who: &Principal, id: ProjectId) -> Result<(), ProjectError> {
         self.with_role(who, id, ProjectRole::can_manage)?;
         self.store.remove(id);
         self.memory.purge_project(id);
+        if let Some(artifacts) = &self.artifacts {
+            artifacts.remove_project(id);
+        }
         Ok(())
     }
 
@@ -458,6 +509,20 @@ mod tests {
             .set_member(&owner, id, &owner.user, Some(ProjectRole::Viewer))
             .is_err());
         assert_eq!(svc.delete(&editor, id), Err(ProjectError::NotAllowed));
+
+        let project = svc
+            .add_source(
+                &owner,
+                id,
+                Source::Folder {
+                    path: "/notes".into(),
+                },
+            )
+            .unwrap();
+        let ctx = ProjectContext::of(&project);
+        assert_eq!(ctx.instructions, "English only.");
+        assert_eq!(ctx.repo, Some(PathBuf::from("/src/clanky")));
+        assert_eq!(ctx.extra_dirs, vec![PathBuf::from("/notes")]);
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! callback, so this crate needs no async runtime.
 
 pub mod agent;
+pub mod artifact;
 pub mod connections;
 pub mod identity;
 pub mod memory;
@@ -17,9 +18,11 @@ pub mod module;
 pub mod policy;
 pub mod project;
 pub mod provider;
+pub mod sqlite;
 pub mod tool;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
+pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
 pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
 pub use memory::{InMemoryStore, MemoryStore, Scope, UserScope};
@@ -27,8 +30,9 @@ pub use message::{Message, ToolCall};
 pub use module::AgentModule;
 pub use policy::{Decision, Policy};
 pub use project::{
-    InMemoryProjects, Project, ProjectError, ProjectId, ProjectRole, ProjectService, ProjectUpdate,
-    Source,
+    InMemoryProjects, Project, ProjectContext, ProjectError, ProjectId, ProjectRole,
+    ProjectService, ProjectUpdate, Source,
 };
 pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
+pub use sqlite::SqliteStore;
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};

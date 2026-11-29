@@ -40,7 +40,8 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(AvatarModule::new(manifest, "sprites/clanky/"))?;
     kernel.register(ChatModule::default())?;
     kernel.register(PresenceModule::default())?;
-    kernel.register(AgentModule::new())?;
+    let database = app.path().app_data_dir()?.join("clanky.db");
+    kernel.register(AgentModule::new().with_database(database))?;
     kernel.start()?;
 
     for m in kernel.list() {

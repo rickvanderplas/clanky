@@ -155,6 +155,17 @@ pub mod table {
     pub const ARTIFACTS: &str = "artifacts";
     /// Record id is the artifact id; the payload carries the version number.
     pub const ARTIFACT_VERSIONS: &str = "artifact_versions";
+    pub const THREADS: &str = "threads";
+    /// Append only, like artifact versions.
+    pub const THREAD_MESSAGES: &str = "thread_messages";
+    pub const DECISIONS: &str = "decisions";
+    /// Append only.
+    pub const CHAT_LINES: &str = "chat_lines";
+
+    /// Tables whose records are only ever added, so they never conflict.
+    pub fn append_only(table: &str) -> bool {
+        matches!(table, ARTIFACT_VERSIONS | THREAD_MESSAGES | CHAT_LINES)
+    }
 }
 
 /// One write to a synced table.

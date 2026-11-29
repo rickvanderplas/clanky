@@ -30,7 +30,7 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::sqlite::SqliteStore;
-use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner};
+use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner, ThreadStore};
 use crate::tool::ToolRegistry;
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
@@ -238,6 +238,7 @@ pub struct ProjectChat {
     agent: RwLock<Option<Arc<Agent>>>,
     threads: Arc<ThreadManager>,
     lines: Mutex<HashMap<ProjectId, Vec<ProjectChatLine>>>,
+    log: Option<Arc<dyn ThreadStore>>,
 }
 
 impl ProjectChat {
@@ -246,7 +247,43 @@ impl ProjectChat {
             agent: RwLock::default(),
             threads,
             lines: Mutex::default(),
+            log: None,
         }
+    }
+
+    /// Keeps the chat lines in `log`, so they survive a restart and can sync.
+    pub fn with_log(mut self, log: Arc<dyn ThreadStore>) -> Self {
+        self.log = Some(log);
+        self
+    }
+
+    /// The lines of a project, read from the log the first time.
+    fn loaded<'a>(
+        &self,
+        lines: &'a mut HashMap<ProjectId, Vec<ProjectChatLine>>,
+        project: ProjectId,
+    ) -> &'a mut Vec<ProjectChatLine> {
+        lines.entry(project).or_insert_with(|| {
+            let Some(log) = &self.log else {
+                return Vec::new();
+            };
+            log.chat_lines(project)
+                .into_iter()
+                .filter_map(|v| {
+                    let author = match v["author"].as_str()? {
+                        "you" => "you",
+                        "clanky" => "clanky",
+                        "update" => "update",
+                        _ => return None,
+                    };
+                    Some(ProjectChatLine {
+                        author,
+                        text: v["text"].as_str()?.to_string(),
+                        thread: v["thread"].as_u64(),
+                    })
+                })
+                .collect()
+        })
     }
 
     fn set_agent(&self, agent: Option<Arc<Agent>>) {
@@ -254,21 +291,16 @@ impl ProjectChat {
     }
 
     pub fn lines(&self, project: ProjectId) -> Vec<ProjectChatLine> {
-        self.lines
-            .lock()
-            .unwrap()
-            .get(&project)
-            .cloned()
-            .unwrap_or_default()
+        let mut lines = self.lines.lock().unwrap();
+        self.loaded(&mut lines, project).clone()
     }
 
     fn push(&self, project: ProjectId, line: ProjectChatLine) {
-        self.lines
-            .lock()
-            .unwrap()
-            .entry(project)
-            .or_default()
-            .push(line);
+        if let Some(log) = &self.log {
+            log.add_chat_line(project, &serde_json::json!(line));
+        }
+        let mut lines = self.lines.lock().unwrap();
+        self.loaded(&mut lines, project).push(line);
     }
 
     /// Records a thread update so the person sees it in the project chat.
@@ -523,18 +555,12 @@ impl AgentModule {
     }
 
     /// The SQLite store, or in-memory stores when there is no database or it fails to open.
-    fn stores(
-        &self,
-    ) -> (
-        Arc<dyn MemoryStore>,
-        Arc<dyn ProjectStore>,
-        Arc<dyn ArtifactStore>,
-    ) {
+    fn stores(&self) -> Stores {
         if let Some(path) = &self.database {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db.clone(), db);
+                    return (db.clone(), db.clone(), db.clone(), Some(db));
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -546,9 +572,18 @@ impl AgentModule {
             Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryProjects::new()),
             Arc::new(InMemoryArtifacts::new()),
+            None,
         )
     }
 }
+
+/// Memory, projects, artifacts and, with a database, threads.
+type Stores = (
+    Arc<dyn MemoryStore>,
+    Arc<dyn ProjectStore>,
+    Arc<dyn ArtifactStore>,
+    Option<Arc<dyn ThreadStore>>,
+);
 
 impl Default for AgentModule {
     fn default() -> Self {
@@ -581,7 +616,7 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let (memory, project_store, artifact_store) = self.stores();
+        let (memory, project_store, artifact_store, thread_store) = self.stores();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
@@ -595,20 +630,25 @@ impl Module for AgentModule {
             self.tools.register(ctx.id, tool)?;
         }
 
-        let threads = ThreadManager::new(
-            projects.clone(),
-            Limits {
-                per_project: ctx.settings.get("threads_per_project", 3),
-                total: ctx.settings.get("threads_total", 4),
-            },
-        );
+        let limits = Limits {
+            per_project: ctx.settings.get("threads_per_project", 3),
+            total: ctx.settings.get("threads_total", 4),
+        };
+        let threads = match &thread_store {
+            Some(store) => ThreadManager::with_store(projects.clone(), limits, store.clone()),
+            None => ThreadManager::new(projects.clone(), limits),
+        };
         for tool in thread::tools(threads.clone()) {
             self.tools.register(ctx.id, tool)?;
         }
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
-        let project_chat = Arc::new(ProjectChat::new(threads.clone()));
+        let mut project_chat = ProjectChat::new(threads.clone());
+        if let Some(store) = thread_store {
+            project_chat = project_chat.with_log(store);
+        }
+        let project_chat = Arc::new(project_chat);
         {
             // Tell the person when a thread finishes, fails or needs them.
             let (chat, pc) = (chat.clone(), project_chat.clone());

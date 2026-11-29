@@ -45,6 +45,10 @@ Everything Clanky can do lives in a Rust module. The kernel (`clanky-core`) star
 - A panic in an event handler does not stop other handlers.
 - `Kernel::list()` (in the UI: command `modules_list`) shows `running`, `failed`, `skipped` or `stopped` per module, with a reason.
 
+## Exposing a module to the AI
+
+Modules can offer tools to the agent harness through the `ToolRegistry` service. See [ADR 0001](adr/0001-agent-harness.md).
+
 ## Current modules
 
 | Module | Does |

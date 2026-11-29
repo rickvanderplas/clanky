@@ -46,8 +46,15 @@ pub fn follow_spaces(win: &WebviewWindow) {
     // SAFETY: Tauri hands out a valid NSWindow pointer for as long as the window exists,
     // and we are on the main thread.
     let ns_window: &NSWindow = unsafe { &*ptr.cast::<NSWindow>() };
-    ns_window.setCollectionBehavior(
-        B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle,
+    let wanted = B::CanJoinAllSpaces | B::FullScreenAuxiliary | B::Stationary | B::IgnoresCycle;
+    let current = ns_window.collectionBehavior();
+    if current & wanted != wanted {
+        ns_window.setCollectionBehavior((current - B::MoveToActiveSpace) | wanted);
+    }
+    eprintln!(
+        "[clanky] overlay spaces: behavior {:#x}, level {}",
+        ns_window.collectionBehavior().0,
+        ns_window.level()
     );
 }
 

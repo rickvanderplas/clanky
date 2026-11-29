@@ -12,6 +12,7 @@ pub use openai::OpenAiCompatibleProvider;
 
 use crate::message::{Message, RawBlocks, ToolCall};
 use crate::tool::ToolSpec;
+use crate::usage::{PlanLimits, Usage};
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Mutex;
@@ -31,6 +32,8 @@ pub struct ModelResponse {
     pub tool_calls: Vec<ToolCall>,
     /// Provider-specific blocks to replay on the next request, see [`RawBlocks`].
     pub raw: Option<RawBlocks>,
+    /// Tokens and cost of this call, when the provider reports them.
+    pub usage: Option<Usage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +53,11 @@ pub trait ModelProvider: Send + Sync {
     /// Whether the provider can call Clanky's tools. If not, the agent offers none.
     fn supports_tools(&self) -> bool {
         true
+    }
+    /// The plan limits this provider last reported, e.g. Claude Code's 5-hour and weekly
+    /// windows. Read after every call, also a failed one.
+    fn plan_limits(&self) -> Option<PlanLimits> {
+        None
     }
     /// Runs one completion. Streamed text is passed to `on_text` as it arrives; the
     /// returned response holds the complete text and any tool calls.

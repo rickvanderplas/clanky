@@ -72,7 +72,7 @@ impl Runner {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: ThreadId,
     pub project: ProjectId,
@@ -96,7 +96,7 @@ pub enum Author {
     Thread,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadMessage {
     pub thread: ThreadId,
     pub author: Author,
@@ -110,7 +110,7 @@ pub struct DecisionOption {
 }
 
 /// A question for the person: one question, two to four options, one recommended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub id: u64,
     pub thread: ThreadId,
@@ -148,6 +148,20 @@ pub trait ThreadRunner: Send + Sync {
     fn run(&self, thread: &Thread, input: &str) -> Result<String, String>;
 }
 
+/// Where threads, their messages and decisions are kept, so they survive a restart and
+/// can sync (ADR 0004). Messages are only ever added.
+pub trait ThreadStore: Send + Sync {
+    fn put_thread(&self, thread: &Thread);
+    fn add_message(&self, message: &ThreadMessage);
+    fn put_decision(&self, decision: &Decision);
+    /// Everything stored, messages in the order they were added.
+    fn load_threads(&self) -> (Vec<Thread>, Vec<ThreadMessage>, Vec<Decision>);
+    /// Adds a line to a project chat, as JSON.
+    fn add_chat_line(&self, project: ProjectId, line: &Value);
+    /// A project chat's lines, oldest first.
+    fn chat_lines(&self, project: ProjectId) -> Vec<Value>;
+}
+
 /// How many threads work at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -176,8 +190,6 @@ pub struct ThreadUpdate {
 
 #[derive(Default)]
 struct State {
-    next_thread: u64,
-    next_decision: u64,
     threads: Vec<Thread>,
     messages: Vec<ThreadMessage>,
     decisions: Vec<Decision>,
@@ -185,6 +197,10 @@ struct State {
     inbox: HashMap<ThreadId, Vec<String>>,
     /// Updates the orchestrator has not seen yet, per project.
     unseen: Vec<ThreadUpdate>,
+    /// What the store has, to save only what changed.
+    saved_threads: HashMap<ThreadId, Thread>,
+    saved_messages: usize,
+    saved_decisions: HashMap<u64, Decision>,
 }
 
 type Listener = Arc<dyn Fn(&ThreadUpdate) + Send + Sync>;
@@ -197,6 +213,7 @@ pub struct ThreadManager {
     projects: Arc<ProjectService>,
     limits: Limits,
     listener: RwLock<Option<Listener>>,
+    store: Option<Arc<dyn ThreadStore>>,
 }
 
 fn now() -> u64 {
@@ -217,6 +234,36 @@ fn first_line(text: &str) -> String {
 
 impl ThreadManager {
     pub fn new(projects: Arc<ProjectService>, limits: Limits) -> Arc<Self> {
+        Self::build(projects, limits, None)
+    }
+
+    /// A manager that keeps its threads in `store`. Threads that were working or queued
+    /// when Clanky stopped come back stopped, and can be resumed with a message.
+    pub fn with_store(
+        projects: Arc<ProjectService>,
+        limits: Limits,
+        store: Arc<dyn ThreadStore>,
+    ) -> Arc<Self> {
+        let (threads, messages, decisions) = store.load_threads();
+        let manager = Self::build(projects, limits, Some(store));
+        {
+            let mut st = manager.state.lock().unwrap();
+            st.saved_threads = threads.iter().map(|t| (t.id, t.clone())).collect();
+            st.saved_messages = messages.len();
+            st.saved_decisions = decisions.iter().map(|d| (d.id, d.clone())).collect();
+            st.threads = threads;
+            st.messages = messages;
+            st.decisions = decisions;
+        }
+        manager.stop_all_working();
+        manager
+    }
+
+    fn build(
+        projects: Arc<ProjectService>,
+        limits: Limits,
+        store: Option<Arc<dyn ThreadStore>>,
+    ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             state: Mutex::default(),
@@ -224,7 +271,29 @@ impl ThreadManager {
             projects,
             limits,
             listener: RwLock::default(),
+            store,
         })
+    }
+
+    /// Saves what changed since the last save.
+    fn flush(&self, st: &mut State) {
+        let Some(store) = &self.store else { return };
+        for t in &st.threads {
+            if st.saved_threads.get(&t.id) != Some(t) {
+                store.put_thread(t);
+            }
+        }
+        st.saved_threads = st.threads.iter().map(|t| (t.id, t.clone())).collect();
+        for m in &st.messages[st.saved_messages.min(st.messages.len())..] {
+            store.add_message(m);
+        }
+        st.saved_messages = st.messages.len();
+        for d in &st.decisions {
+            if st.saved_decisions.get(&d.id) != Some(d) {
+                store.put_decision(d);
+            }
+        }
+        st.saved_decisions = st.decisions.iter().map(|d| (d.id, d.clone())).collect();
     }
 
     /// Installs the runner for `Runner::Clanky` (`"clanky"`) or `Runner::Coding` (`"coding"`).
@@ -264,9 +333,8 @@ impl ThreadManager {
         }
         let thread = {
             let mut st = self.state.lock().unwrap();
-            st.next_thread += 1;
             let thread = Thread {
-                id: ThreadId(st.next_thread),
+                id: ThreadId(crate::sync::new_id()),
                 project,
                 title: title.chars().take(120).collect(),
                 started_by: who.clone(),
@@ -486,9 +554,8 @@ impl ThreadManager {
             .find(|t| t.id == thread)
             .map(|t| t.project)
             .ok_or(ThreadError::NotFound)?;
-        st.next_decision += 1;
         let decision = Decision {
-            id: st.next_decision,
+            id: crate::sync::new_id(),
             thread,
             project,
             question: question.trim().to_string(),
@@ -498,6 +565,7 @@ impl ThreadManager {
             answer: None,
         };
         st.decisions.push(decision.clone());
+        self.flush(&mut st);
         Ok(decision)
     }
 
@@ -512,9 +580,11 @@ impl ThreadManager {
         {
             t.state = ThreadState::Stopped;
         }
+        self.flush(&mut st);
     }
 
-    fn get(&self, id: ThreadId) -> Option<Thread> {
+    /// A thread by id, without access checks; for names in owner-only views.
+    pub fn get(&self, id: ThreadId) -> Option<Thread> {
         let st = self.state.lock().unwrap();
         st.threads.iter().find(|t| t.id == id).cloned()
     }
@@ -580,6 +650,7 @@ impl ThreadManager {
                 total += 1;
                 starts.push((st.threads[i].clone(), input.join("\n\n")));
             }
+            self.flush(&mut st);
         }
         for (thread, input) in starts {
             let runner = self
@@ -616,6 +687,7 @@ impl ThreadManager {
             };
             if t.state != ThreadState::Working {
                 // Stopped meanwhile: drop the result.
+                self.flush(&mut st);
                 drop(st);
                 self.schedule();
                 return;
@@ -665,6 +737,7 @@ impl ThreadManager {
             if let Some(u) = &update {
                 st.unseen.push(u.clone());
             }
+            self.flush(&mut st);
             update
         };
         if let Some(u) = update {
@@ -1100,5 +1173,47 @@ mod tests {
                 }
             )
             .is_err());
+    }
+
+    #[test]
+    fn threads_survive_a_restart() {
+        let db = Arc::new(crate::sqlite::SqliteStore::in_memory().unwrap());
+        let projects = Arc::new(ProjectService::new(db.clone(), db.clone()));
+        let project = projects.create(&p("o"), "Clanky").unwrap().id;
+        let hold = Arc::new(Mutex::new(false));
+        let m = ThreadManager::with_store(projects.clone(), Limits::default(), db.clone());
+        m.set_runner(
+            "clanky",
+            Arc::new(Echo {
+                hold: hold.clone(),
+                ask: Some(m.clone()),
+            }),
+        );
+        let done = m
+            .spawn(&p("o"), project, "Notes", "write notes", Runner::Clanky)
+            .unwrap();
+        wait(&m, done.id, ThreadState::Done);
+        let asks = m
+            .spawn(&p("o"), project, "Colour", "ask me", Runner::Clanky)
+            .unwrap();
+        wait(&m, asks.id, ThreadState::Blocked);
+        *hold.lock().unwrap() = true;
+        let busy = m
+            .spawn(&p("o"), project, "Busy", "keep going", Runner::Clanky)
+            .unwrap();
+        wait(&m, busy.id, ThreadState::Working);
+
+        // Clanky restarts: a new manager on the same database.
+        let again = ThreadManager::with_store(projects, Limits::default(), db);
+        let list = again.list(&p("o"), project);
+        assert_eq!(list.len(), 3);
+        let state = |id| list.iter().find(|t| t.id == id).unwrap().state;
+        assert_eq!(state(done.id), ThreadState::Done);
+        assert_eq!(state(asks.id), ThreadState::Blocked);
+        assert_eq!(state(busy.id), ThreadState::Stopped);
+        let (_, messages) = again.read(&p("o"), done.id).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(again.open_decisions(&p("o"), project).len(), 1);
+        *hold.lock().unwrap() = false;
     }
 }

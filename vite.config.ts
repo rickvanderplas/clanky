@@ -10,6 +10,8 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     // One page per window.
-    rollupOptions: { input: { main: "index.html", settings: "settings.html", projects: "projects.html" } },
+    rollupOptions: {
+      input: { main: "index.html", settings: "settings.html", projects: "projects.html", workspace: "workspace.html" },
+    },
   },
 });

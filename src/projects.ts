@@ -7,6 +7,7 @@ import "./fonts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
+import { renderMarkdown } from "./markdown";
 import {
   api,
   type ArtifactView,
@@ -94,60 +95,9 @@ function sectionHead(id: string, title: string, note?: string): HTMLElement {
   return el("div", { class: "section-head" }, el("h2", { class: "section", id }, title), note && el("span", { class: "note" }, note));
 }
 
-/** A small Markdown renderer: headings, lists, code blocks and paragraphs, all escaped. */
+/** A Markdown artifact: the shared renderer, laid out as a document. */
 function markdown(src: string): HTMLElement {
-  const out = el("div");
-  const inline = (text: string): Node[] => {
-    const nodes: Node[] = [];
-    const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
-    let last = 0;
-    for (const m of text.matchAll(re)) {
-      if (m.index > last) nodes.push(document.createTextNode(text.slice(last, m.index)));
-      const t = m[0];
-      if (t.startsWith("`")) nodes.push(el("code", {}, t.slice(1, -1)));
-      else if (t.startsWith("**")) nodes.push(el("strong", {}, t.slice(2, -2)));
-      else nodes.push(el("em", {}, t.slice(1, -1)));
-      last = m.index + t.length;
-    }
-    if (last < text.length) nodes.push(document.createTextNode(text.slice(last)));
-    return nodes;
-  };
-  const lines = src.replace(/\r\n/g, "\n").split("\n");
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.startsWith("```")) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
-      i++;
-      out.append(el("pre", {}, el("code", {}, code.join("\n"))));
-      continue;
-    }
-    const h = /^(#{1,3})\s+(.*)$/.exec(line);
-    if (h) {
-      const tag = (["h1", "h2", "h3"] as const)[h[1].length - 1];
-      out.append(el(tag, {}, ...inline(h[2])));
-      i++;
-      continue;
-    }
-    const bullet = /^\s*([-*]|\d+\.)\s+/;
-    if (bullet.test(line)) {
-      const ordered = /^\s*\d+\./.test(line);
-      const list = el(ordered ? "ol" : "ul");
-      while (i < lines.length && bullet.test(lines[i])) list.append(el("li", {}, ...inline(lines[i++].replace(bullet, ""))));
-      out.append(list);
-      continue;
-    }
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,3}\s|```|\s*([-*]|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
-    out.append(el("p", {}, ...inline(para.join(" "))));
-  }
-  return el("article", { class: "markdown" }, out);
+  return el("article", { class: "markdown" }, renderMarkdown(src, { breaks: false }));
 }
 
 /** An SVG shown as an image: scripts and outside requests don't run there. */
@@ -760,7 +710,7 @@ async function boot() {
 
   function chatLine(line: ProjectChatLine, p: ProjectView): HTMLElement {
     if (line.author === "you") return el("div", { class: "from-you" }, line.text);
-    if (line.author === "clanky") return el("p", {}, line.text);
+    if (line.author === "clanky") return renderMarkdown(line.text);
     const thread = p.threads.find((t) => t.id === line.thread);
     if (!thread) return el("p", { class: "update" }, line.text);
     const link = el("a", { href: "#" }, thread.title);

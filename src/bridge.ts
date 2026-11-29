@@ -81,6 +81,57 @@ export interface Preferences {
 
 export type ProviderChoice = "auto" | "claude-cli" | "anthropic" | "openai-compatible";
 
+export interface UsageTotals {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  /** For Claude Code: what the calls would cost on the API. */
+  cost_usd: number;
+  duration_ms: number;
+}
+
+export interface UsagePeriod {
+  total: UsageTotals;
+  by_provider: Record<string, UsageTotals>;
+}
+
+export interface LimitWindow {
+  /** "five_hour", "seven_day", ... */
+  kind: string;
+  /** 0 to 1. */
+  utilization: number | null;
+  /** Unix seconds. */
+  resets_at: number | null;
+  status: "allowed" | "allowed_warning" | "rejected" | string;
+}
+
+export interface UsageSummary {
+  today: UsagePeriod;
+  week: UsagePeriod;
+  month: UsagePeriod;
+  limits: { provider: string; windows: LimitWindow[]; updated: number } | null;
+}
+
+export interface UsageRow {
+  label: string;
+  detail: string;
+  provider: string | null;
+  totals: UsageTotals;
+}
+
+export interface UsageReport {
+  days: number;
+  totals: UsageTotals;
+  /** Oldest first; `start` is local midnight in unix seconds. */
+  daily: { start: number; totals: UsageTotals }[];
+  by_model: UsageRow[];
+  by_project: UsageRow[];
+  by_thread: UsageRow[];
+  limits: UsageSummary["limits"];
+}
+
 /** Mirrors `clanky_agent::ConnectionsView`. The API key itself never reaches the UI. */
 export interface ConnectionsView {
   provider: ProviderChoice;
@@ -100,8 +151,101 @@ export interface ConnectionsUpdate {
   local_model?: string;
 }
 
+// --- coding workspace (crates/clanky-code) ---
+
+export type ActionKind = "read" | "edit" | "execute" | "network" | "other";
+export type TaskState =
+  | "starting" | "running" | "needs_you" | "review" | "accepted" | "rejected" | "failed" | "cancelled";
+export type PermissionAnswer = "allow_once" | "always_in_project" | "deny";
+export type TestState = "not_run" | "running" | "passed" | "failed";
+export type Risk = "low" | "medium" | "high";
+
+export interface PermissionRequest {
+  id: string;
+  tool: string;
+  kind: ActionKind;
+  title: string;
+  input: unknown;
+}
+
+export interface PlanStep {
+  text: string;
+  status: "pending" | "in_progress" | "done";
+}
+
+export interface TestRun {
+  command: string | null;
+  state: TestState;
+  output_tail: string;
+  seconds: number;
+}
+
+export interface FileChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface Facts {
+  files: FileChange[];
+  public_changes: { file: string; symbol: string; change: "added" | "removed" | "changed" }[];
+  callers_at_risk: { symbol: string; file: string }[];
+  sensitive_files: string[];
+  tests: TestRun;
+}
+
+export interface RunSummary {
+  what_changed: string;
+  request: string;
+  why: string;
+  facts: Facts;
+  risk: Risk;
+  risk_line: string;
+  watch_for: string[];
+  not_done: string[];
+  follow_ups: string[];
+  warnings: string[];
+  unchecked_narrative: boolean;
+}
+
+export type TaskEvent =
+  | { type: "state"; state: TaskState }
+  | { type: "text"; text: string }
+  | { type: "plan"; steps: PlanStep[] }
+  | { type: "tool_use"; id: string; tool: string; kind: ActionKind; title: string }
+  | { type: "permission"; request: PermissionRequest }
+  | { type: "permission_answered"; id: string; answer: PermissionAnswer; automatic: boolean }
+  | { type: "agent"; backend: string }
+  | { type: "user_message"; text: string }
+  | { type: "session"; id: string }
+  | { type: "test"; run: TestRun }
+  | { type: "finished"; summary: RunSummary }
+  | { type: "failed"; error: string };
+
+export interface TaskInfo {
+  id: number;
+  goal: string;
+  backend: string;
+  /** Project ids are strings: they do not fit a JavaScript number. */
+  project: string;
+  project_name: string;
+  state: TaskState;
+  branch: string | null;
+  worktree: string | null;
+  session: string | null;
+  waiting: PermissionRequest[];
+}
+
+export interface CodeOverview {
+  projects: { id: string; name: string; repo: string | null }[];
+  tasks: TaskInfo[];
+  agents: { id: string; name: string; available: boolean }[];
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
+  /** Opens an http, https or mailto link in the system's default app. */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
   modules: () => invoke<ModuleStatus[]>("modules_list"),
   setStatus: (status: Status) => invoke<void>("status_set", { status }),
   avatarView: () => invoke<AvatarView>("avatar_view"),
@@ -146,6 +290,8 @@ export const api = {
   /** Opens a terminal with the official `claude auth login`. */
   claudeLogin: () => invoke<void>("connections_claude_login"),
   refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
+  usage: () => invoke<UsageSummary>("usage_summary"),
+  usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
 
   openProjects: () => invoke<void>("projects_open"),
   projectsGlass: () => invoke<"native" | "solid">("projects_glass"),
@@ -168,6 +314,24 @@ export const api = {
   answerDecision: (id: number, option: number) => invoke<void>("decision_answer", { id, option }),
   projectChat: (id: number) => invoke<ProjectChatLine[]>("project_chat_lines", { id }),
   sendProjectChat: (id: number, text: string) => invoke<string>("project_chat_send", { id, text }),
+
+  openWorkspace: () => invoke<void>("workspace_open"),
+  codeOverview: () => invoke<CodeOverview>("code_overview"),
+  codeEvents: (task: number) => invoke<TaskEvent[]>("code_events", { task }),
+  codeDiff: (task: number) => invoke<string>("code_diff", { task }),
+  codeAddRepo: (path: string) => invoke<string>("code_add_repo", { path }),
+  codeStart: (project: string, goal: string, agent: string | null) =>
+    invoke<number>("code_start", { project, goal, agent }),
+  /** With `agent` set to another agent than the task's, that agent takes over. */
+  codeSend: (task: number, text: string, agent: string | null) => invoke<void>("code_send", { task, text, agent }),
+  codeAnswer: (task: number, request: string, answer: PermissionAnswer) =>
+    invoke<void>("code_answer", { task, request, answer }),
+  codeCancel: (task: number) => invoke<void>("code_cancel", { task }),
+  codeAccept: (task: number) => invoke<string>("code_accept", { task }),
+  codeReject: (task: number) => invoke<void>("code_reject", { task }),
+  codeUndo: (task: number) => invoke<void>("code_undo", { task }),
+  onCodeEvent: (cb: (task: number, event: TaskEvent) => void): Promise<UnlistenFn> =>
+    listen<{ task: number; event: TaskEvent }>("code:event", (e) => cb(e.payload.task, e.payload.event)),
 };
 
 // --- projects (ADR 0003) ---

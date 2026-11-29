@@ -82,6 +82,7 @@ Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's
 
 - It always sits **under** Clanky and points up at him with a curved, comic-style tail. The tail is glass with a copper stroke.
 - Clanky's messages are plain text on the glass, with no bubble behind them. Your replies are `cream` blocks with `anthracite` text, aligned right, with radius `8 8 2 8`.
+- Clanky's messages may use Markdown (`src/markdown.ts`, also used in the project chat and Markdown artifacts). Headings in Young Serif, bold in `cream`, links and inline code in `copper-light`, list markers in `copper`, quotes with a 2px `copper` left rule. Code blocks sit in an inner well (`rgba(18, 14, 12, 0.5)`, inset shadow) with a faint copper rim `rgba(214, 140, 96, 0.22)`, radius 8, and the language in `muted` above the code. Your own replies stay plain text.
 - Header: "Clanky" in Young Serif, then his current state in `muted` ("has something to say", "is thinking", "is listening"), and a close button.
 - Suggested replies are outlined chips under the last message. Clicking one sends it.
 - The input sits in a sunken well with a copper **Send** button. Enter sends, Esc closes.

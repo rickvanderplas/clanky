@@ -31,8 +31,11 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::sqlite::SqliteStore;
-use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner};
+use crate::thread::{
+    self, Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadStore,
+};
 use crate::tool::ToolRegistry;
+use crate::usage::{InMemoryUsage, UsageNames, UsageService, UsageStore};
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
@@ -239,6 +242,7 @@ pub struct ProjectChat {
     agent: RwLock<Option<Arc<Agent>>>,
     threads: Arc<ThreadManager>,
     lines: Mutex<HashMap<ProjectId, Vec<ProjectChatLine>>>,
+    log: Option<Arc<dyn ThreadStore>>,
 }
 
 impl ProjectChat {
@@ -247,7 +251,43 @@ impl ProjectChat {
             agent: RwLock::default(),
             threads,
             lines: Mutex::default(),
+            log: None,
         }
+    }
+
+    /// Keeps the chat lines in `log`, so they survive a restart and can sync.
+    pub fn with_log(mut self, log: Arc<dyn ThreadStore>) -> Self {
+        self.log = Some(log);
+        self
+    }
+
+    /// The lines of a project, read from the log the first time.
+    fn loaded<'a>(
+        &self,
+        lines: &'a mut HashMap<ProjectId, Vec<ProjectChatLine>>,
+        project: ProjectId,
+    ) -> &'a mut Vec<ProjectChatLine> {
+        lines.entry(project).or_insert_with(|| {
+            let Some(log) = &self.log else {
+                return Vec::new();
+            };
+            log.chat_lines(project)
+                .into_iter()
+                .filter_map(|v| {
+                    let author = match v["author"].as_str()? {
+                        "you" => "you",
+                        "clanky" => "clanky",
+                        "update" => "update",
+                        _ => return None,
+                    };
+                    Some(ProjectChatLine {
+                        author,
+                        text: v["text"].as_str()?.to_string(),
+                        thread: v["thread"].as_u64(),
+                    })
+                })
+                .collect()
+        })
     }
 
     fn set_agent(&self, agent: Option<Arc<Agent>>) {
@@ -255,21 +295,16 @@ impl ProjectChat {
     }
 
     pub fn lines(&self, project: ProjectId) -> Vec<ProjectChatLine> {
-        self.lines
-            .lock()
-            .unwrap()
-            .get(&project)
-            .cloned()
-            .unwrap_or_default()
+        let mut lines = self.lines.lock().unwrap();
+        self.loaded(&mut lines, project).clone()
     }
 
     fn push(&self, project: ProjectId, line: ProjectChatLine) {
-        self.lines
-            .lock()
-            .unwrap()
-            .entry(project)
-            .or_default()
-            .push(line);
+        if let Some(log) = &self.log {
+            log.add_chat_line(project, &serde_json::json!(line));
+        }
+        let mut lines = self.lines.lock().unwrap();
+        self.loaded(&mut lines, project).push(line);
     }
 
     /// Records a thread update so the person sees it in the project chat.
@@ -496,6 +531,40 @@ pub fn main_provider(
     }
 }
 
+/// Memories, projects, artifacts, usage and, with a database, threads.
+type Stores = (
+    Arc<dyn MemoryStore>,
+    Arc<dyn ProjectStore>,
+    Arc<dyn ArtifactStore>,
+    Arc<dyn UsageStore>,
+    Option<Arc<dyn ThreadStore>>,
+);
+
+/// Project and thread names for the usage breakdown.
+struct Names {
+    projects: Arc<dyn ProjectStore>,
+    threads: Arc<ThreadManager>,
+}
+
+impl UsageNames for Names {
+    fn project(&self, id: ProjectId) -> Option<String> {
+        self.projects.get(id).map(|p| p.name)
+    }
+
+    fn thread(&self, id: ThreadId) -> Option<(String, String)> {
+        let t = self.threads.get(id)?;
+        let agent = match t.runner {
+            Runner::Clanky => "Clanky".to_string(),
+            Runner::Coding { backend } => match backend.as_str() {
+                "claude" | "claude-code" => "Claude Code".to_string(),
+                "codex" => "Codex".to_string(),
+                other => other.to_string(),
+            },
+        };
+        Some((t.title, agent))
+    }
+}
+
 pub struct AgentModule {
     tools: Arc<ToolRegistry>,
     secrets: Arc<dyn SecretStore>,
@@ -524,18 +593,12 @@ impl AgentModule {
     }
 
     /// The SQLite store, or in-memory stores when there is no database or it fails to open.
-    fn stores(
-        &self,
-    ) -> (
-        Arc<dyn MemoryStore>,
-        Arc<dyn ProjectStore>,
-        Arc<dyn ArtifactStore>,
-    ) {
+    fn stores(&self) -> Stores {
         if let Some(path) = &self.database {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db.clone(), db);
+                    return (db.clone(), db.clone(), db.clone(), db.clone(), Some(db));
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -547,6 +610,8 @@ impl AgentModule {
             Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryProjects::new()),
             Arc::new(InMemoryArtifacts::new()),
+            Arc::new(InMemoryUsage::default()),
+            None,
         )
     }
 }
@@ -582,7 +647,9 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let (memory, project_store, artifact_store) = self.stores();
+        let (memory, project_store, artifact_store, usage_store, thread_store) = self.stores();
+        let usage = Arc::new(UsageService::new(usage_store));
+        let project_names = project_store.clone();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
@@ -596,20 +663,29 @@ impl Module for AgentModule {
             self.tools.register(ctx.id, tool)?;
         }
 
-        let threads = ThreadManager::new(
-            projects.clone(),
-            Limits {
-                per_project: ctx.settings.get("threads_per_project", 3),
-                total: ctx.settings.get("threads_total", 4),
-            },
-        );
+        let limits = Limits {
+            per_project: ctx.settings.get("threads_per_project", 3),
+            total: ctx.settings.get("threads_total", 4),
+        };
+        let threads = match &thread_store {
+            Some(store) => ThreadManager::with_store(projects.clone(), limits, store.clone()),
+            None => ThreadManager::new(projects.clone(), limits),
+        };
         for tool in thread::tools(threads.clone()) {
             self.tools.register(ctx.id, tool)?;
         }
+        usage.set_names(Arc::new(Names {
+            projects: project_names,
+            threads: threads.clone(),
+        }));
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
-        let project_chat = Arc::new(ProjectChat::new(threads.clone()));
+        let mut project_chat = ProjectChat::new(threads.clone());
+        if let Some(store) = thread_store {
+            project_chat = project_chat.with_log(store);
+        }
+        let project_chat = Arc::new(project_chat);
         {
             // Tell the person when a thread finishes, fails or needs them.
             let (chat, pc) = (chat.clone(), project_chat.clone());
@@ -623,12 +699,13 @@ impl Module for AgentModule {
         let confirmations = Arc::new(Confirmations::new());
         let settings = ctx.settings.clone();
         let confirm = confirmations.clone();
-        let (tools, dir, mem, projs, thr, pc) = (
+        let (tools, dir, mem, projs, thr, use_, pc) = (
             self.tools.clone(),
             directory.clone(),
             memory.clone(),
             projects.clone(),
             threads.clone(),
+            usage.clone(),
             project_chat.clone(),
         );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
@@ -638,6 +715,7 @@ impl Module for AgentModule {
                         Agent::new(provider.clone(), tools.clone(), dir.clone(), mem.clone())
                             .with_projects(projs.clone())
                             .with_confirmer(confirm.clone())
+                            .with_usage(use_.clone())
                             .with_config(AgentConfig {
                                 persona: non_empty(settings.get("persona", String::new()))
                                     .unwrap_or_else(|| PERSONA.to_string()),
@@ -673,6 +751,7 @@ impl Module for AgentModule {
         ctx.provide(projects)?;
         ctx.provide(artifacts)?;
         ctx.provide(threads)?;
+        ctx.provide(usage)?;
         ctx.provide(project_chat)?;
         ctx.provide(Arc::new(memory))
     }

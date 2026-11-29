@@ -1,6 +1,6 @@
 # ADR 0002: Coding harness, dev module and GitHub integration
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-29
 - Builds on: [ADR 0001](0001-agent-harness.md) (multi-user agent harness, `clanky-agent`)
 
@@ -60,6 +60,7 @@ claude -p --input-format stream-json --output-format stream-json \
 - **Permissions**: `--permission-prompt-tool` points at an approval tool served by Clanky over MCP. That MCP server is generic over the `ToolRegistry`, so it can also expose Clanky's own tools to any MCP client. Every tool request Claude Code cannot settle from its own settings is decided by the ADR 0001 policy for the `Principal` who started the task (allow, deny, or `needs_you` in the chat pop-up). Claude Code's `--allowedTools` / `--disallowedTools` and project settings add a static floor.
 - **Hooks**: Claude Code hooks (already planned for the overlay) report status to Clanky, so the avatar follows CLI sessions that Rick starts himself as well as ones Clanky starts.
 - **Login**: the CLI uses whatever the user signed in with. Anthropic allows end users to run the unmodified binary with their own subscription; Clanky must not offer a claude.ai login itself or route other users' requests through one person's subscription. So each linked user who wants this backend uses their own Claude Code login on their own device, or an API key.
+  - Clanky never runs its own Anthropic OAuth flow and never reads or reuses Claude Code's stored credentials. Anthropic's terms (clarified February 2026) do not permit OAuth tokens from Free, Pro or Max accounts in any other product, including the Agent SDK. Some agents (for example Hermes Agent) offer such a login or reuse Claude Code's credentials; we do not follow that. Launching the official `claude` binary, which handles its own login, is the supported pattern.
 - **Workspace**: same worktree isolation as other backends (`--cwd` per task). On macOS/Linux Claude Code's own sandbox is enabled; on Windows the worktree, permission tool and confirmation flow are the guard rails.
 
 Why not the others as primary: Claude Code is closed, not sandboxed on Windows and Claude-only, so it cannot be the default for a provider-agnostic, AGPL project, but it is the best opt-in. OpenHands needs Docker and Python. Aider has no protocol to embed. Writing our own harness would cost the most and be the least safe.

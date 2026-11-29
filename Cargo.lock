@@ -331,10 +331,19 @@ dependencies = [
 name = "clanky"
 version = "0.1.0"
 dependencies = [
+ "clanky-core",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+]
+
+[[package]]
+name = "clanky-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

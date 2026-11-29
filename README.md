@@ -1,33 +1,32 @@
 # Clanky
 
-Persoonlijke, crossplatform AI-assistent. Functies komen erbij als losse modules.
+Persoonlijke AI-assistent. Alle logica zit in Rust; functies komen erbij als losse modules. Desktop eerst, iOS later.
 
 ## Stack
 
-- **Tauri v2** (Rust) voor het venster en systeemtoegang: klein, snel, werkt op Windows, macOS en Linux, later ook mobiel.
-- **TypeScript + Vite** voor de interface, zonder UI-framework.
-- **Vitest** voor tests.
+- **Rust-kern** (`crates/clanky-core`): modules, events, services, instellingen, status en sprites. Geen UI- of Tauri-afhankelijkheden, zodat iOS hem later kan hergebruiken.
+- **Tauri v2** (`src-tauri`): desktop-schil die de kern start en via commands en events aan de interface koppelt.
+- **Dunne webfrontend** (`src`, TypeScript + Vite): tekent alleen wat Rust aanlevert.
 
 ## Starten
 
-Vereist: Node 20+, Rust (stable) en de [Tauri-vereisten](https://v2.tauri.app/start/prerequisites/) voor je OS.
+Vereist: Rust (stable), Node 20+ en de [Tauri-vereisten](https://v2.tauri.app/start/prerequisites/) voor je OS.
 
 ```bash
 npm install
 npm run app:dev     # desktop-app met hot reload
-npm run dev         # alleen de interface in de browser (http://localhost:1420)
-npm test            # tests
+cargo test          # tests van de Rust-kern
 npm run app:build   # installer bouwen
 ```
 
 ## Opbouw
 
 ```
-src/core/        kernel, events, services, instellingen, assets, platform
-src/modules/     één map per functie (status, avatar, devtools, ...)
-src-tauri/       Rust-kant; per module een Tauri-plugin in src/modules/
-assets/          statische bestanden, o.a. sprites/<set>/manifest.json
-docs/            MODULES.md, SPRITES-MANIFEST.md, overlay/ (plan voor de status-overlay)
+crates/clanky-core/   kernel, modules en hun logica (Rust)
+src-tauri/            Tauri-app: kernel opbouwen, commands en events (bridge.rs)
+src/                  webfrontend: avatar tekenen, devtools
+assets/sprites/       sprite-sets met manifest.json
+docs/                 MODULES.md, SPRITES-MANIFEST.md, overlay/ (plan voor de status-overlay)
 ```
 
 Een module toevoegen: zie [docs/MODULES.md](docs/MODULES.md).

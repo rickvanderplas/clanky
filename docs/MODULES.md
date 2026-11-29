@@ -1,75 +1,53 @@
 # Modules
 
-Alles wat Clanky kan, zit in een module. De kernel (`src/core/`) start modules, geeft ze gedeelde diensten en ruimt ze op. Modules importeren elkaar niet; ze praten via **services** en **events**.
+Alles wat Clanky kan, zit in een Rust-module. De kernel (`clanky-core`) start modules in volgorde van afhankelijkheden, geeft ze gedeelde diensten en ruimt ze op. Modules verwijzen niet naar elkaar; ze praten via **services** (vragen en opdrachten) en **events** (meldingen).
 
-## Een module toevoegen (frontend)
+## Een module toevoegen
 
-1. Maak `src/modules/<id>/index.ts`:
+1. Schrijf de module in `crates/clanky-core/src/<naam>.rs` (of in een eigen crate onder `crates/`):
 
-   ```ts
-   import { defineModule } from "../../core";
+   ```rust
+   use clanky_core::{Context, Module, ModuleError};
+   use clanky_core::status::{StatusChanged, StatusService};
+   use std::sync::Arc;
 
-   export default defineModule({
-     id: "weather",               // kebab-case, uniek; ook de naam van het instellingenbestand
-     name: "Weer",
-     dependsOn: ["status"],       // optioneel: start pas na deze modules
-     async setup(ctx) {
-       const status = ctx.services.get("status");
-       const off = ctx.events.on("status:changed", ({ status }) => { /* ... */ });
-       ctx.onDispose(off);         // alles wat je opent, ruim je hier op
-     },
-   });
+   pub struct WeatherService { /* ... */ }
+
+   pub struct WeatherModule;
+
+   impl Module for WeatherModule {
+       fn id(&self) -> &'static str { "weather" }          // kebab-case; ook naam van het instellingenbestand
+       fn name(&self) -> &'static str { "Weer" }
+       fn depends_on(&self) -> &'static [&'static str] { &["status"] }
+       fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
+           let _status = ctx.require::<StatusService>()?;
+           ctx.events.subscribe::<StatusChanged>(|e| { /* ... */ });
+           let city: String = ctx.settings.get("city", "Amsterdam".to_string());
+           ctx.provide(Arc::new(WeatherService { /* ... */ }))
+       }
+   }
    ```
 
-2. Zet hem in de lijst in `src/modules/index.ts`. Volgorde maakt niet uit.
+2. Registreer hem in `build_kernel` in `src-tauri/src/lib.rs`. Volgorde maakt niet uit.
+3. Moet de interface erbij? Voeg commands toe in `src-tauri/src/bridge.rs` (en in `generate_handler!`), en de bijbehorende functie in `src/bridge.ts`.
 
-## Wat een module krijgt (`ctx`)
+## Wat een module krijgt (`Context`)
 
 | Veld | Waarvoor |
 |---|---|
-| `events` | Getypeerde event-bus: `on`, `once`, `emit`. |
-| `services` | `provide` om iets aan te bieden, `get`/`tryGet` om iets te gebruiken. |
-| `settings` | Eigen instellingen (`get`, `set`, `onChange`), opgeslagen als `<config>/settings/<id>.json`. |
-| `assets` | Sprite-sets registreren en laden. |
-| `platform` | `kind` (`tauri`/`web`/`memory`) en `invoke` voor Rust-commands. |
-| `ui` | `mount("stage" \| "panel", element)` om DOM te tonen. |
-| `log` | Logger met de module-id als prefix. |
-| `onDispose` | Opruimactie bij stoppen. |
-
-## Events en services typeren
-
-Breid de centrale interfaces uit in je module, dan zijn `emit`, `on` en `get` overal getypeerd:
-
-```ts
-declare module "../../core/events" {
-  interface ClankyEvents { "weather:updated": { tempC: number } }
-}
-declare module "../../core/services" {
-  interface ClankyServices { weather: WeatherService }
-}
-```
+| `events` | `subscribe::<E>()` en `publish(e)`; elk type kan een event zijn. |
+| `services` / `provide` / `require` | Diensten aanbieden en gebruiken, op type. |
+| `settings` | Eigen instellingen (`get`, `set`), opgeslagen als `<config>/settings/<id>.json`. |
 
 ## Foutafhandeling
 
-- Faalt `setup`, dan wordt alleen die module (en wat ervan afhangt) overgeslagen. De rest draait door.
-- Een fout in een event-handler stopt andere handlers niet.
-- `kernel.list()` toont per module `running`, `failed`, `skipped` of `stopped`, met reden.
-
-## Rust-kant (optioneel)
-
-Heeft een module systeemtoegang nodig (bestanden, netwerk-listener, tray, ...), dan krijgt hij een Tauri-plugin:
-
-1. `src-tauri/src/modules/<naam>.rs` met `pub fn init<R: Runtime>() -> TauriPlugin<R>` en zijn commands.
-2. Toevoegen in `register` in `src-tauri/src/modules/mod.rs`.
-3. Commands aanmelden in `src-tauri/build.rs` (`InlinedPlugin`) en `"<naam>:default"` toevoegen in `src-tauri/capabilities/default.json`.
-4. Aanroepen vanuit de frontend met `ctx.platform.invoke("plugin:<naam>|<command>", { ... })`.
-
-De plugin `clanky-core` levert nu `app_info`, `settings_load` en `settings_save`.
+- Faalt `setup` (of panict hij), dan worden alleen die module en de modules die ervan afhangen overgeslagen. De rest draait door.
+- Een panic in een event-handler stopt andere handlers niet.
+- `Kernel::list()` (in de UI: command `modules_list`) toont per module `running`, `failed`, `skipped` of `stopped`, met reden.
 
 ## Huidige modules
 
 | Module | Doet |
 |---|---|
-| `status` | Houdt de status bij (`idle`, `thinking`, `needs_you`, ...; zie `overlay/STATUSSEN.md`). Service `status`, event `status:changed`. |
-| `avatar` | Toont Clanky als sprite en volgt de status. Valt terug op een placeholder zolang er geen sprites zijn. |
-| `devtools` | Alleen in development: knoppen om elke status te testen. |
+| `status` | Houdt de status bij (`idle`, `thinking`, `needs_you`, ...; zie `overlay/STATUSSEN.md`). `done` en `error` vallen na 3 s terug. Service `StatusService`, event `StatusChanged`. |
+| `avatar` | Kiest per status de animatie uit het sprite-manifest. Service `AvatarService`; de UI krijgt een `AvatarView` via event `avatar:view`. |

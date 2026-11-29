@@ -1,6 +1,6 @@
 # Sprites aansluiten
 
-De `avatar`-module laadt `assets/sprites/clanky/manifest.json`. Ontbreekt dat bestand, dan toont hij de placeholder-robot. Een andere set kiezen kan met de instelling `spriteSet` van de module `avatar`.
+De Rust-module `avatar` leest `assets/sprites/clanky/manifest.json` (meegebundeld als resource), valideert het en kiest per status de animatie. De webfrontend tekent alleen wat Rust aanlevert. Ontbreekt of faalt het manifest, dan toont de app een placeholder-robot.
 
 ## Manifest
 
@@ -28,8 +28,8 @@ De `avatar`-module laadt `assets/sprites/clanky/manifest.json`. Ontbreekt dat be
 
 ## Animatienamen
 
-De naam is gelijk aan de status: `idle`, `thinking`, `reading`, `writing`, `running`, `subagents`, `needs_you`, `done`, `error`, `compacting`. Ontbreekt een animatie, dan speelt `idle`.
+De naam is gelijk aan de status: `idle`, `thinking`, `reading`, `writing`, `running`, `subagents`, `needs_you`, `done`, `error`, `compacting`. Ontbreekt een animatie, dan speelt `idle`. Extra animaties (bijv. `greeting`) mogen erin staan; die worden genegeerd tot een module ze gebruikt.
 
 ## Andere opbouw?
 
-Gebruikt een set een ander formaat, registreer hem dan in code met `ctx.assets.registerSpriteSet(id, async () => ({ ... }))` en een eigen `drawFrame` per animatie.
+Het formaat staat in `crates/clanky-core/src/sprites.rs` (`SpriteManifest`). Paden met `..` of een leidende `/` worden geweigerd.

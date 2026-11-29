@@ -5,14 +5,15 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
-import { api, type AppInfo, type ModuleStatus, type Preferences, type Status } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type ModuleStatus, type Preferences, type ProviderChoice, type Status } from "./bridge";
 
-type SectionId = "general" | "look" | "chat" | "modules" | "about";
+type SectionId = "general" | "look" | "chat" | "connections" | "modules" | "about";
 
 const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
   { id: "general", label: "General", subtitle: "How Clanky starts and behaves on your desktop." },
   { id: "look", label: "Appearance", subtitle: "How big Clanky is and how smoothly he moves." },
   { id: "chat", label: "Chat", subtitle: "When and how Clanky talks to you." },
+  { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with." },
   { id: "modules", label: "Modules", subtitle: "The skills Clanky has. More arrive as modules." },
   { id: "about", label: "About", subtitle: "Version and licence." },
 ];
@@ -74,6 +75,32 @@ function segmented<T>(label: string, options: [T, string][], current: T, pick: (
     group.append(b);
   }
   return group;
+}
+
+const PROVIDER_NAME: Record<Exclude<ProviderChoice, "auto">, string> = {
+  "claude-cli": "Claude Code",
+  anthropic: "Claude API",
+  "openai-compatible": "Local model",
+};
+
+/** A text field that saves when you leave it or press Enter. */
+function textField(id: string, value: string, placeholder: string, commit: (value: string) => void, type = "text"): HTMLInputElement {
+  const input = el("input", { id, type, value, placeholder, class: "field", spellcheck: false });
+  input.autocomplete = "off";
+  const done = () => {
+    if (input.value !== value) commit(input.value);
+  };
+  input.addEventListener("change", done);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") input.blur();
+  });
+  return input;
+}
+
+function button(text: string, onClick: () => void, quiet = false): HTMLButtonElement {
+  const b = el("button", { type: "button", class: quiet ? "btn quiet" : "btn" }, text);
+  b.addEventListener("click", onClick);
+  return b;
 }
 
 async function boot() {
@@ -201,6 +228,99 @@ async function boot() {
     ];
   }
 
+  let conn: ConnectionsView | null = null;
+  let connError = "";
+
+  const connect = async (call: () => Promise<ConnectionsView | void>) => {
+    try {
+      const next = await call();
+      if (next) conn = next;
+      connError = "";
+    } catch (err) {
+      connError = String(err);
+    }
+    if (section === "connections") void render();
+  };
+
+  function connections(c: ConnectionsView): HTMLElement[] {
+    const using = c.active
+      ? `Using ${PROVIDER_NAME[c.active]}.`
+      : `Not connected: ${c.problem ?? "no model is set up."}`;
+
+    const cli = c.claude_cli;
+    const cliState = !cli.installed ? "Not installed" : cli.logged_in === false ? "Not signed in" : cli.logged_in ? "Signed in" : "Installed";
+    const cliControls = el("div", { class: "controls" }, el("span", { class: cli.logged_in ? "state on" : "state" }, cliState));
+    if (cli.installed) cliControls.append(button(cli.logged_in ? "Switch account" : "Sign in", () => void connect(api.claudeLogin), !!cli.logged_in));
+    cliControls.append(button("Check again", () => void connect(api.refreshConnections), true));
+
+    const key = c.anthropic;
+    const keyControls = el("div", { class: "controls" });
+    if (key.key_saved) {
+      keyControls.append(el("span", { class: "state on" }, "Saved"), button("Remove", () => void connect(() => api.setApiKey("")), true));
+    } else {
+      const input = textField("api-key", "", "sk-ant-...", () => {}, "password");
+      keyControls.append(input, button("Save", () => void connect(() => api.setApiKey(input.value))));
+    }
+    const keyDesc = key.key_from_env && !key.key_saved
+      ? "Kept in your system keychain. A key from ANTHROPIC_API_KEY is used until you save one here."
+      : "Kept in your system keychain, never in a settings file.";
+
+    const children: HTMLElement[] = [
+      el(
+        "div",
+        { class: "rows" },
+        row("Clanky's brain", connError || using, el("span", { class: c.active ? "state on" : "state" }, c.active ? "Connected" : "Off")),
+        row(
+          "Use",
+          "Auto picks the first that works: Claude API, then a local model, then Claude Code.",
+          segmented<ProviderChoice>(
+            "Use",
+            [["auto", "Auto"], ["claude-cli", "Claude Code"], ["anthropic", "Claude API"], ["openai-compatible", "Local"]],
+            c.provider,
+            (provider) => void connect(() => api.setConnections({ provider })),
+          ),
+        ),
+      ),
+      el("h2", { class: "group" }, "Claude Code"),
+      el(
+        "div",
+        { class: "rows" },
+        row(
+          "Your Claude Code",
+          cli.installed
+            ? "Runs your own claude command with its own sign-in. Clanky never sees your credentials."
+            : "Install Claude Code and sign in to use your Claude plan.",
+          cliControls,
+        ),
+      ),
+      el("h2", { class: "group" }, "Claude API"),
+      el(
+        "div",
+        { class: "rows" },
+        row("API key", keyDesc, keyControls, key.key_saved ? undefined : "api-key"),
+        row("Model", "For example claude-opus-5-5 or claude-sonnet-5-5.", textField("api-model", key.model, "claude-opus-5-5", (anthropic_model) => void connect(() => api.setConnections({ anthropic_model }))), "api-model"),
+      ),
+      el("h2", { class: "group" }, "Local model"),
+      el(
+        "div",
+        { class: "rows" },
+        row(
+          "Server",
+          "Any OpenAI-compatible server, such as Ollama or LM Studio.",
+          textField("local-url", c.local.base_url, "http://localhost:11434/v1", (local_base_url) => void connect(() => api.setConnections({ local_base_url }))),
+          "local-url",
+        ),
+        row(
+          "Model",
+          "The model name on that server. Leave empty to turn local off.",
+          textField("local-model", c.local.model, "llama3.1", (local_model) => void connect(() => api.setConnections({ local_model }))),
+          "local-model",
+        ),
+      ),
+    ];
+    return children;
+  }
+
   function modules(list: ModuleStatus[]): HTMLElement[] {
     return [
       el(
@@ -251,11 +371,16 @@ async function boot() {
       section === "general" ? general()
       : section === "look" ? look()
       : section === "chat" ? chat()
+      : section === "connections" ? connections(conn ?? (conn = await api.connections()))
       : section === "modules" ? modules(await api.modules())
       : about();
     content.replaceChildren(...body);
   }
 
+  // Back from signing in to Claude Code in the terminal: check again.
+  await win.onFocusChanged(({ payload: focused }) => {
+    if (focused && section === "connections") void connect(api.refreshConnections);
+  });
   await api.onPrefs((p) => {
     prefs = p;
     void render();

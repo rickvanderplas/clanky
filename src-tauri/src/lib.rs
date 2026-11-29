@@ -132,6 +132,11 @@ pub fn run() {
             bridge::settings_glass,
             bridge::presence_activity,
             bridge::presence_greet,
+            bridge::connections_view,
+            bridge::connections_set,
+            bridge::connections_set_api_key,
+            bridge::connections_claude_login,
+            bridge::connections_refresh,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

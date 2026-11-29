@@ -91,7 +91,8 @@ pub(crate) fn apply_preferences(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    #[allow(unused_mut)]
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -100,10 +101,6 @@ pub fn run() {
             projects::artifact_protocol(ctx.app_handle(), &request)
         })
         .setup(|app| {
-            // A desktop companion, not a regular app: no Dock icon, and opening Clanky
-            // never pulls you back to another Space.
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
@@ -120,6 +117,8 @@ pub fn run() {
                 overlay::follow_spaces(&win);
                 overlay::watch_cursor(&win);
                 win.show()?;
+                // Showing the window must not have changed it, but check once.
+                overlay::follow_spaces(&win);
             }
             tray::create(app.handle())?;
             Ok(())
@@ -167,6 +166,12 @@ pub fn run() {
             projects::project_chat_lines,
             projects::project_chat_send,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("failed to start Clanky");
+    // A desktop companion, not a regular app: no Dock icon, and Clanky can float over
+    // other apps' full-screen Spaces. This only takes effect before the app launches,
+    // so it can't go in `setup`.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(|_, _| {});
 }

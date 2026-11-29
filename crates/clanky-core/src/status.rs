@@ -205,8 +205,11 @@ mod tests {
         svc.set(Status::Thinking);
         svc.set(Status::Done);
         assert_eq!(svc.current(), Status::Done);
-        std::thread::sleep(Duration::from_millis(120));
-        assert_eq!(svc.current(), Status::Thinking);
+        let start = std::time::Instant::now();
+        while svc.current() != Status::Thinking {
+            assert!(start.elapsed() < Duration::from_secs(5), "never reverted");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(
             *seen.lock().unwrap(),
             [Status::Thinking, Status::Done, Status::Thinking]

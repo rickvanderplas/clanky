@@ -53,6 +53,13 @@ impl PresenceService {
         self.status.set(Status::Greeting);
     }
 
+    /// Pretends the last activity was `ago` earlier, so tests don't have to wait.
+    #[cfg(test)]
+    fn backdate(&self, ago: Duration) {
+        let mut st = self.state.lock().unwrap();
+        st.last_activity = Instant::now().checked_sub(ago).unwrap_or(st.last_activity);
+    }
+
     /// Falls asleep when Clanky has been idle for long enough. Returns true if he did.
     pub fn check(&self) -> bool {
         let due = {
@@ -138,14 +145,15 @@ mod tests {
 
     #[test]
     fn sleeps_when_idle_and_wakes_with_a_greeting() {
+        // Long delays and a backdated clock: nothing here depends on scheduler timing.
         let status = Arc::new(StatusService::new(
             EventBus::new(),
-            Duration::from_millis(20),
+            Duration::from_millis(500),
         ));
-        let svc = PresenceService::new(status.clone(), Some(Duration::from_millis(150)));
+        let svc = PresenceService::new(status.clone(), Some(Duration::from_secs(60)));
 
         assert!(!svc.check(), "not yet");
-        std::thread::sleep(Duration::from_millis(170));
+        svc.backdate(Duration::from_secs(61));
         status.set(Status::Thinking);
         assert!(!svc.check(), "only falls asleep when idle");
         status.set(Status::Idle);
@@ -154,16 +162,23 @@ mod tests {
 
         svc.activity();
         assert_eq!(status.current(), Status::Greeting);
-        std::thread::sleep(Duration::from_millis(60));
-        assert_eq!(status.current(), Status::Idle, "greeting reverts to idle");
+        wait_until(|| status.current() == Status::Idle);
         assert!(!svc.check(), "activity reset the timer");
+    }
+
+    fn wait_until(mut f: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !f() {
+            assert!(start.elapsed() < Duration::from_secs(5), "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
     fn never_sleeps_when_disabled() {
         let status = Arc::new(StatusService::new(EventBus::new(), Duration::from_secs(1)));
         let svc = PresenceService::new(status.clone(), None);
-        std::thread::sleep(Duration::from_millis(5));
+        svc.backdate(Duration::from_secs(24 * 60 * 60));
         assert!(!svc.check());
         assert_eq!(status.current(), Status::Idle);
     }

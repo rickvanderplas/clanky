@@ -153,6 +153,8 @@ pub fn run() {
             bridge::connections_set_api_key,
             bridge::connections_claude_login,
             bridge::connections_refresh,
+            bridge::usage_summary,
+            bridge::usage_report,
             projects::projects_open,
             projects::projects_glass,
             projects::projects_list,

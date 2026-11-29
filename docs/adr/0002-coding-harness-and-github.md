@@ -1,0 +1,102 @@
+# ADR 0002: Coding harness and GitHub integration
+
+- Status: proposed
+- Date: 2026-11-29
+- Builds on: [ADR 0001](0001-agent-harness.md) (multi-user agent harness, `clanky-agent`)
+
+## Context
+
+Clanky should be a development partner, not only an assistant: read a repository, change code, run builds and tests, and open pull requests. ADR 0001 gives us an agent loop, a `ModelProvider` trait, a `ToolRegistry` with effects (`Read | Write | External | Sensitive`), per-user permissions and an audit log. The overlay plan (`docs/overlay/`) already watches Claude Code sessions.
+
+Two questions:
+
+1. **Coding harness**: who runs the edit/run/test loop? Build it ourselves, or drive an existing coding agent?
+2. **GitHub**: how does Clanky authenticate and act on GitHub, and how does it learn about events (CI, reviews)?
+
+Criteria: fit with Rust and `clanky-agent`, multi-user rights, sandboxing and safety, provider independence (Claude API and local models), license (Clanky is AGPL-3.0-only), maturity, cost. Rick works on Windows, so native Windows support matters.
+
+## Options: coding harness
+
+| Option | Language / license | Integration | Sandbox | Providers | Notes |
+|---|---|---|---|---|---|
+| **Codex CLI** (OpenAI) | Rust, Apache-2.0 | `codex app-server` (JSON-RPC over stdio: threads, turns, approvals, sandbox per thread), `codex exec --json`, ACP adapter `codex-acp`, MCP server mode | Native: Seatbelt (macOS), Landlock/seccomp (Linux), native Windows sandbox | OpenAI by default; configurable providers incl. OpenAI-compatible/local | Most complete open-source harness; Rust, so its internals are readable and reusable |
+| **Claude Code / Claude Agent SDK** (Anthropic) | Closed binary; SDKs for TypeScript and Python | `claude -p --output-format stream-json`, Agent SDK, ACP adapter `claude-agent-acp`, hooks | OS sandbox on macOS/Linux; not native on Windows | Claude only (API, Bedrock, Vertex) | Strongest coding results in practice. Terms: third-party products must use API keys; an end user may run the **unmodified** binary with their own subscription. Must not be bundled or modified without commercial terms |
+| **goose** (Linux Foundation, ex-Block) | Rust, Apache-2.0 | Native ACP agent, MCP for all tools | No OS sandbox of its own | Many, incl. Ollama | Open governance; general agent, less tuned for coding |
+| **OpenHands** | Python, MIT (core) | Agent SDK, REST/WebSocket server, native ACP agent | Docker/remote runtime per session | Any via LiteLLM | Strong isolation, but heavy (Python + Docker) for a desktop app |
+| **Aider** | Python, Apache-2.0 | CLI / Python scripting only, no ACP | None (git is the safety net) | Many | Mature for edit-commit loops, weakest to embed |
+| **Own Rust implementation** | ours, AGPL | Native `Tool`s in `clanky-agent` | We build it | All via `ModelProvider` | Full control, but edit formats, context management and sandboxing are years of work to get right |
+
+Protocols:
+
+- **ACP (Agent Client Protocol)**: JSON-RPC over stdio between a client (editor, Clanky) and a coding agent. Sessions, prompts, streamed updates, tool-call permission requests, file and terminal access through the client. Official Rust crate `agent-client-protocol` (Apache-2.0). Supported by Codex and Claude Code (via adapters), goose, OpenHands, Gemini CLI and others; not by Aider.
+- **MCP**: how agents get tools. Already planned in ADR 0001 as a `Tool` adapter.
+
+## Decision: coding harness
+
+**Clanky orchestrates; existing coding agents do the coding, over ACP.**
+
+1. `clanky-agent` gets an **ACP client** (crate `agent-client-protocol`) and a `coding` module. A coding agent runs as a child process; Clanky is its client. Because it is a separate process behind a protocol, no proprietary or differently licensed code is linked into Clanky (AGPL stays clean; Apache-2.0 crates are compatible).
+2. **Backends**, selectable per user and per task:
+   - **Codex** (default): open source, Rust, native sandbox on all three desktop OSes including Windows, works with local models. Via `codex-acp`; `codex app-server` is the fallback if ACP misses something we need.
+   - **Claude Code** (opt-in): via `claude-agent-acp`, using the user's own installed, unmodified Claude Code and the user's own credentials (API key, or their own subscription where Anthropic allows it). Clanky never ships or patches the binary.
+   - **goose**: fully open fallback, and the route for local-only users.
+3. The Clanky agent loop exposes one high-level tool, `code.task { repo, goal, backend? }` (effect `Write`), plus `code.status` / `code.cancel`. The coding agent gets the detailed work; Clanky keeps the conversation, memory and permissions.
+4. **ACP permission requests map onto ADR 0001 policy.** Every request from the coding agent (write file, run command, network) is checked with the `Principal` who started the task. `confirm` surfaces as `needs_you` in the chat pop-up. A guest or `Claimed` identity cannot start coding tasks.
+5. **Workspace isolation**: each task runs in its own `git worktree` on a fresh branch under a Clanky-owned work directory. The agent never touches the user's checkout or `main`. Sandbox mode is `workspace-write` with network off by default; network is a per-task grant.
+6. **No own coding loop in v1.** Native Rust tools stay small and read-only (`repo.search`, `repo.read`, `git.status`, `git.diff`) for quick questions. We revisit a native loop only if ACP backends block a requirement.
+
+Why not the others as primary: Claude Code is closed, not sandboxed on Windows and Claude-only, so it cannot be the default for a provider-agnostic, AGPL project, but it is the best opt-in. OpenHands needs Docker and Python. Aider has no protocol to embed. Writing our own harness would cost the most and be the least safe.
+
+## Options: GitHub
+
+| Option | Identity | Scope | Fit |
+|---|---|---|---|
+| **GitHub App** (own app, e.g. "Clanky") | Bot (`app[bot]`), or user-to-server token on behalf of a user | Per installation and per repository, fine-grained permissions; installation tokens expire after 1 hour | Best for automation and webhooks |
+| **OAuth device flow** (user-to-server via the same App) | The user | Intersection of App permissions and user rights | Best when actions must appear as the user |
+| **Fine-grained PAT** | The user | Per repo, long-lived | Simplest; fine for a first prototype, weak for multi-user |
+| **Classic PAT** | The user | Broad | Rejected |
+
+Building blocks:
+
+- **octocrab** (Rust, MIT/Apache-2.0): REST client with GitHub App and installation-token support. Used for Clanky's own GitHub tools.
+- **GitHub MCP server** (official, MIT, Go; local binary or hosted remote): many tools with toolset filtering. Useful to hand to coding agents, too broad to give the Clanky loop directly.
+- **Webhooks**: need a public HTTPS endpoint, so they belong to the headless service (ADR 0001, section 11). The desktop-only mode polls (check runs, reviews) with ETags instead.
+- **GitHub Actions**: CI stays in Actions (already set up). Clanky reads check runs and logs; it does not run CI itself.
+
+## Decision: GitHub
+
+1. **A Clanky GitHub App**, created by the owner and installed only on chosen repositories. Minimal permissions: contents, pull requests, checks (read), actions (read), issues. The App private key lives in the OS keychain (desktop) or the server's secret store, never in settings, the database or the repo.
+2. **Two token kinds**:
+   - *Installation token* (bot): for reading, branches, PRs and comments made by Clanky itself.
+   - *User-to-server token* via device flow: when a linked user wants work attributed to themselves. Stored per user in the keychain, refreshed automatically.
+   A fine-grained PAT is accepted as a stopgap during development only.
+3. **Tools** (octocrab), each with an effect:
+   - `Read`: `github.repo.read`, `github.pr.read`, `github.checks.read`, `github.issues.read`.
+   - `External`: `github.branch.push`, `github.pr.create`, `github.comment` (confirm by default, per ADR 0001).
+   - `Sensitive`: `github.pr.merge`, repository settings (owner only, always confirm).
+   Only users linked to a GitHub identity get GitHub tools; guests get none.
+4. **Tokens never reach a model.** Coding agents get a short-lived installation token scoped to the one repository, injected into the child process environment (`GH_TOKEN`) or into their GitHub MCP server config, and revoked when the task ends.
+5. **Guard rails** independent of the model: Clanky only pushes to branches it created (named per the repo's convention, e.g. `feat/...`), never force-pushes to branches it did not create, never pushes to `main`. Branch protection on `main` remains the final check.
+6. **Events**: headless service receives webhooks (signature-verified); desktop polls. Both feed the same `GitHubEvent` stream, so "CI failed on your PR" can wake the agent.
+
+## Plan
+
+1. ACP client in `clanky-agent`, `code.task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
+2. GitHub App + octocrab tools (read first), keychain storage, installation tokens per task.
+3. PR flow: coding task ends in a branch push and PR (confirmed), CI status polling, follow-up fix turn.
+4. Claude Code and goose backends; per-user backend preference.
+5. Headless service: webhooks, device-flow user tokens for linked users.
+
+## Consequences
+
+- Clanky gets strong coding ability quickly, without maintaining its own edit/sandbox stack.
+- Coding quality and sandboxing depend on third-party agents; ACP keeps them swappable.
+- Users must install the backend agent (Codex, Claude Code or goose) themselves; Clanky detects and guides this.
+- Cost follows the backend: API usage for Codex/Claude, free for local models (with lower coding quality).
+- The ACP adapters for Codex and Claude Code are young; we pin versions and keep `codex app-server` as a fallback path.
+
+## To verify during step 1
+
+- Codex and `codex-acp` behaviour with local OpenAI-compatible providers on Windows.
+- Whether Claude Code's sandbox is available on native Windows by then.
+- License field of the `agent-client-protocol` crate (expected Apache-2.0).

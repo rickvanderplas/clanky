@@ -6,12 +6,12 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Status =
   | "needs_you" | "error" | "done" | "subagents" | "running"
-  | "writing" | "reading" | "thinking" | "compacting" | "idle";
+  | "writing" | "reading" | "thinking" | "compacting" | "greeting" | "idle" | "sleeping";
 
 /** Same order as `Status::ALL` in Rust (priority, high to low). */
 export const STATUSES: Status[] = [
   "needs_you", "error", "done", "subagents", "running",
-  "writing", "reading", "thinking", "compacting", "idle",
+  "writing", "reading", "thinking", "compacting", "greeting", "idle", "sleeping",
 ];
 
 export interface SpriteView {
@@ -75,6 +75,8 @@ export interface Preferences {
   suggested_replies: boolean;
   /** 8, 15 or 0 (never). */
   auto_close_secs: number;
+  /** 5, 15 or 0 (never). */
+  sleep_after_mins: number;
 }
 
 export const api = {
@@ -106,5 +108,8 @@ export const api = {
     listen<Preferences>("prefs:changed", (e) => cb(e.payload)),
   openSettings: () => invoke<void>("settings_open"),
   /** "native" when the OS draws glass behind the settings window. */
+  /** You interacted with Clanky: wakes him and resets his sleep timer. */
+  activity: () => invoke<void>("presence_activity"),
+  greet: () => invoke<void>("presence_greet"),
   settingsGlass: () => invoke<"native" | "solid">("settings_glass"),
 };

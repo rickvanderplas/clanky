@@ -94,7 +94,7 @@ function drawSprite(ctx: CanvasRenderingContext2D, img: HTMLImageElement, s: Spr
 const FACE: Record<Status, string> = {
   idle: "#5fd3c6", thinking: "#8fb8ff", reading: "#8fb8ff", writing: "#8fb8ff",
   running: "#ffc65c", subagents: "#ffc65c", compacting: "#b9a7ff",
-  needs_you: "#ff5c7a", error: "#ff5c3a", done: "#7be07b",
+  needs_you: "#ff5c7a", error: "#ff5c3a", done: "#7be07b", greeting: "#7be07b", sleeping: "#3a4a5a",
 };
 
 /** Simple code-drawn robot, shown when no sprites are available. */

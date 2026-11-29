@@ -17,12 +17,16 @@ pub enum Status {
     Reading,
     Thinking,
     Compacting,
+    /// Says hello: at startup and when waking up. Transient.
+    Greeting,
     Idle,
+    /// Nothing happened for a while.
+    Sleeping,
 }
 
 impl Status {
     /// All statuses by priority, highest first.
-    pub const ALL: [Status; 10] = [
+    pub const ALL: [Status; 12] = [
         Status::NeedsYou,
         Status::Error,
         Status::Done,
@@ -32,7 +36,9 @@ impl Status {
         Status::Reading,
         Status::Thinking,
         Status::Compacting,
+        Status::Greeting,
         Status::Idle,
+        Status::Sleeping,
     ];
 
     /// Stable id, also used as the sprite animation name.
@@ -47,7 +53,9 @@ impl Status {
             Status::Reading => "reading",
             Status::Thinking => "thinking",
             Status::Compacting => "compacting",
+            Status::Greeting => "greeting",
             Status::Idle => "idle",
+            Status::Sleeping => "sleeping",
         }
     }
 
@@ -63,7 +71,9 @@ impl Status {
             Status::Reading => "Reading",
             Status::Thinking => "Thinking",
             Status::Compacting => "Tidying up",
+            Status::Greeting => "Hello",
             Status::Idle => "",
+            Status::Sleeping => "Sleeping",
         }
     }
 
@@ -74,7 +84,7 @@ impl Status {
 
     /// Transient statuses revert to the previous status after a short delay.
     pub fn is_transient(self) -> bool {
-        matches!(self, Status::Done | Status::Error)
+        matches!(self, Status::Done | Status::Error | Status::Greeting)
     }
 }
 
@@ -182,7 +192,7 @@ mod tests {
             assert_eq!(serde_json::to_value(s).unwrap(), s.id());
         }
         assert_eq!(Status::NeedsYou.priority(), 0);
-        assert_eq!(Status::Idle.priority(), 9);
+        assert_eq!(Status::Idle.priority(), 10);
     }
 
     #[test]

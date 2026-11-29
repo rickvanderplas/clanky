@@ -47,6 +47,8 @@ pub struct Preferences {
     pub suggested_replies: bool,
     /// Close the bubble after this many seconds without activity; 0 is never.
     pub auto_close_secs: u32,
+    /// Clanky falls asleep after this many minutes without activity; 0 is never.
+    pub sleep_after_mins: u32,
 }
 
 impl Default for Preferences {
@@ -61,6 +63,7 @@ impl Default for Preferences {
             auto_open_chat: true,
             suggested_replies: true,
             auto_close_secs: 15,
+            sleep_after_mins: 5,
         }
     }
 }
@@ -68,6 +71,7 @@ impl Default for Preferences {
 pub const SIZE_RANGE: std::ops::RangeInclusive<u32> = 75..=150;
 pub const FPS_OPTIONS: [u32; 2] = [60, 30];
 pub const AUTO_CLOSE_OPTIONS: [u32; 3] = [8, 15, 0];
+pub const SLEEP_AFTER_OPTIONS: [u32; 3] = [5, 15, 0];
 
 impl Preferences {
     /// Brings out-of-range values back to something valid.

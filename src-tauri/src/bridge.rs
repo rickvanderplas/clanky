@@ -5,6 +5,7 @@ use crate::AppState;
 use clanky_core::avatar::{AvatarService, AvatarView};
 use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
 use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
+use clanky_core::presence::PresenceService;
 use clanky_core::status::{Status, StatusChanged, StatusService};
 use clanky_core::{Kernel, ModuleStatus};
 use serde::Serialize;
@@ -159,4 +160,20 @@ pub async fn settings_open(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn settings_glass() -> &'static str {
     crate::settings_window::glass_mode()
+}
+
+// --- presence ---
+
+/// You interacted with Clanky: reset his sleep timer and wake him if he was asleep.
+#[tauri::command]
+pub fn presence_activity(state: State<AppState>) -> Result<(), String> {
+    service::<PresenceService>(&state)?.activity();
+    Ok(())
+}
+
+/// Plays the greeting; the overlay calls this once it is ready to show it.
+#[tauri::command]
+pub fn presence_greet(state: State<AppState>) -> Result<(), String> {
+    service::<PresenceService>(&state)?.greet();
+    Ok(())
 }

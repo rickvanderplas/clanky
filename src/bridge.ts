@@ -81,6 +81,15 @@ export interface Preferences {
 
 export type ProviderChoice = "auto" | "claude-cli" | "anthropic" | "openai-compatible";
 
+/** How Clanky addresses the owner. Synced to the owner's other devices. */
+export interface Profile {
+  /** Empty when not set: Clanky then does without a name. */
+  name: string;
+  /** A nickname or title such as "sir"; empty uses the name. */
+  address: string;
+  formality: "informal" | "formal";
+}
+
 export interface UsageTotals {
   calls: number;
   input_tokens: number;
@@ -285,6 +294,8 @@ export const api = {
   greet: () => invoke<void>("presence_greet"),
   settingsGlass: () => invoke<"native" | "solid">("settings_glass"),
 
+  profile: () => invoke<Profile>("profile_view"),
+  setProfile: (change: Partial<Profile>) => invoke<Profile>("profile_set", { change }),
   connections: () => invoke<ConnectionsView>("connections_view"),
   setConnections: (change: ConnectionsUpdate) => invoke<ConnectionsView>("connections_set", { change }),
   /** Stored in the OS keychain; an empty key removes it. */

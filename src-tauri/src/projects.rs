@@ -262,6 +262,7 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
         directory
             .user(u)
             .map(|u| u.display_name)
+            .filter(|n| !n.is_empty())
             .unwrap_or_else(|| u.to_string())
     };
     let mut members = vec![format!("{}, owner", name_of(&project.owner))];

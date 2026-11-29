@@ -1,6 +1,6 @@
 # ADR 0003: Projects, project memory and artifacts
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-29
 - Builds on: [ADR 0001](0001-agent-harness.md) (agent harness, memory, permissions), [ADR 0002](0002-coding-harness-and-github.md) (coding agents, `dev` module)
 
@@ -167,7 +167,7 @@ pub enum ThreadState { Queued, Working, Blocked, ReviewReady, Done, Failed, Stop
 **Lifecycle.**
 
 - `thread_spawn` creates the thread as `Queued`; it moves to `Working` when a slot is free.
-- `Blocked`: the thread waits for the person (a permission request or a `thread_ask`). Other threads keep running.
+- `Blocked` (shown as "Needs you" in the UI): the thread waits for the person (a permission request or a `thread_ask`). Other threads keep running.
 - `ReviewReady`: work is done and waits for review (for coding: the run summary from ADR 0002).
 - `Done` / `Failed` / `Stopped` end it. The person or the orchestrator can reopen a thread; its history and session resume (`claude --resume`, ACP session load).
 - On app restart, threads that were `Working` become `Stopped` with a "resume" action; nothing restarts on its own.
@@ -195,10 +195,10 @@ pub enum ThreadState { Queued, Working, Blocked, ReviewReady, Done, Failed, Stop
 
 New UI is designed first (repository rule), following `docs/BRAND.md`. Needed screens: project list and switcher, project view (instructions, sources, memory, artifacts, conversations), project chat with thread list (state, title, last activity) and decision cards, thread view, artifact viewer with version history. Until the design exists, projects and artifacts are usable through chat and tools only.
 
-## Open decisions
+## Decisions taken
 
-1. **How project memory is written**: Clanky saves memories itself and shows them in the project view (recommended), or every new memory needs a confirmation.
-2. **Network access for HTML artifacts**: off by default with a per-artifact switch to allow a fixed list of CDNs (recommended), or never.
+1. **Project memory**: Clanky saves memories itself; the person sees, edits and deletes them in the project view, with the source shown per memory.
+2. **Network for HTML artifacts**: off by default; a per-artifact switch allows a fixed list of CDNs.
 
 ## Plan
 

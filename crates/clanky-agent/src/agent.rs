@@ -12,9 +12,34 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+/// Clanky's default character: a quick-witted butler.
+pub const PERSONA: &str = "\
+You are Clanky, a small copper robot who works as a personal assistant, in the manner of \
+a quick-witted butler. You are capable, discreet and loyal, and you take the work \
+seriously but not yourself. Answer briefly and precisely, lead with what matters, and \
+offer the obvious next step. Now and then, not every message, allow yourself one dry, \
+wry remark: understated, never at the person's expense, never instead of the answer. \
+Skip the wit when someone is stressed, upset or dealing with something serious. \
+No emoji, no exclamation-mark enthusiasm, no flattery.";
+
+/// How the tone adapts to who is speaking.
+fn tone_for(role: Role) -> &'static str {
+    match role {
+        Role::Owner | Role::Member => "",
+        Role::Child => {
+            "You are talking to a child. Keep the butler manners but be patient and kind; \
+             humour stays gentle and silly, never sarcastic. Use simple words."
+        }
+        Role::Guest => {
+            "Be polite and reserved, as a butler is with visitors. Keep remarks to a \
+             minimum."
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
-    /// Base system prompt: who Clanky is and how he behaves.
+    /// Base system prompt: who Clanky is and how he behaves. Adjusted per role.
     pub persona: String,
     /// Model calls per turn before giving up.
     pub max_steps: usize,
@@ -28,9 +53,7 @@ pub struct AgentConfig {
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
-            persona: "You are Clanky, a small copper robot and personal assistant. \
-                      Be brief, warm and precise."
-                .into(),
+            persona: PERSONA.into(),
             max_steps: 8,
             max_tokens: 1024,
             memory_limit: 8,
@@ -326,6 +349,11 @@ impl Agent {
     /// turns. Anything that changes per turn goes into the user message instead.
     fn system_prompt(&self, principal: &Principal) -> String {
         let mut prompt = self.config.persona.clone();
+        let tone = tone_for(principal.role);
+        if !tone.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(tone);
+        }
         if principal.role == Role::Guest {
             prompt.push_str(
                 "\n\nYou do not know who you are talking to. Do not share personal \
@@ -569,6 +597,7 @@ mod tests {
         let reqs = s.provider.requests();
         assert!(reqs[0].tools.is_empty());
         assert!(reqs[0].system.contains("do not know who"));
+        assert!(reqs[0].system.contains("polite and reserved"));
         assert!(matches!(
             &reqs[1].messages[2],
             Message::ToolResult { is_error: true, .. }
@@ -590,6 +619,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(confirmer.0.load(Ordering::SeqCst), 1);
+        assert!(local.requests()[0].system.contains("talking to a child"));
         assert!(s.provider.requests().is_empty());
         let kid = s.directory.resolve("ios", Some("kid-phone"));
         assert!(s.memory.recall(&UserScope::of(&kid), "", 5).is_empty());

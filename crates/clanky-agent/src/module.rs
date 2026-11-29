@@ -14,8 +14,9 @@
 //! | `claude_cli_path` | `claude` | Claude Code executable for the `claude-cli` provider |
 //! | `claude_cli_model` | empty | `--model` for Claude Code, e.g. `opus` |
 //! | `owner_name` | `Owner` | How Clanky addresses the owner |
+//! | `persona` | butler, see [`crate::agent::PERSONA`] | Clanky's character; tone still adapts to children and guests |
 
-use crate::agent::{Agent, StatusSink, Turn};
+use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::identity::{Directory, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
 use crate::provider::anthropic::AnthropicConfig;
@@ -211,7 +212,12 @@ impl Module for AgentModule {
                     directory.clone(),
                     memory.clone(),
                 )
-                .with_status(Arc::new(StatusAdapter(status)));
+                .with_status(Arc::new(StatusAdapter(status)))
+                .with_config(AgentConfig {
+                    persona: non_empty(ctx.settings.get("persona", String::new()))
+                        .unwrap_or_else(|| PERSONA.to_string()),
+                    ..AgentConfig::default()
+                });
                 if let Some(local) = local_provider(&ctx.settings) {
                     agent = agent.with_local_provider(local);
                 }

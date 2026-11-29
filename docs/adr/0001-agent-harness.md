@@ -125,7 +125,7 @@ Effective rights are `role ∩ assurance ∩ tool effect`, evaluated on every to
 | External (send, buy, post) | confirm | confirm | deny | deny |
 | Sensitive (secrets, other users, settings) | confirm | deny | deny | deny |
 
-The owner can override per user and per tool (allow / confirm / deny). A `Claimed` identity never gets more than guest rights for Write and above. Confirmations surface in the chat pop-up (`needs_you`).
+The owner can override per user and per tool (allow / confirm / deny), everywhere or limited to one project (for example a repository, so a confirmation can be answered with "always in this project"). A `Claimed` identity never gets more than guest rights for Write and above. Confirmations surface in the chat pop-up (`needs_you`).
 
 ### 8. Memory
 

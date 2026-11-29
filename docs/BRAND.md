@@ -43,7 +43,7 @@ Every Clanky surface (chat bubble, settings window) is the same glass:
 
 | Layer | Value |
 |---|---|
-| Tint | `rgba(46, 40, 37, 0.58)` for the bubble, `0.64` for full windows |
+| Tint | `rgba(46, 40, 37, 0.9)` for the bubble (the overlay can't blur the desktop); `rgba(40, 34, 31, 0.84)` plus a copper radial `rgba(198, 123, 75, 0.22)` at the bottom-right for full windows, on top of the OS blur (acrylic on Windows, vibrancy on macOS) |
 | Blur | `backdrop-filter: blur(18px) saturate(170%)` (22px for windows) |
 | Rim | `1px solid rgba(214, 140, 96, 0.6)` |
 | Top highlight | `inset 0 1px 0 rgba(255, 255, 255, 0.3)` |
@@ -55,7 +55,7 @@ Every Clanky surface (chat bubble, settings window) is the same glass:
 Rules:
 
 - When the system asks for reduced transparency (`prefers-reduced-transparency`), drop the blur and use solid `anthracite`.
-- Keep the tint at 0.55 or above so text stays readable over busy windows. Don't make it clearer than that.
+- Keep the tint at 0.8 or above so text stays readable over bright wallpapers and busy windows. The desktop should read as a soft, warm blur, never as recognisable shapes or colours.
 - Only one layer of glass. Don't put glass on glass.
 
 ## Typography

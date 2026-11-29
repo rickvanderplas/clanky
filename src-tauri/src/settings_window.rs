@@ -52,8 +52,9 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg(target_os = "windows")]
 fn apply_glass(win: &tauri::WebviewWindow) -> bool {
-    // Tint matches the brand's window glass: anthracite at about 0.64.
-    window_vibrancy::apply_acrylic(win, Some((46, 40, 37, 163))).is_ok()
+    // Anthracite tint under the page's own tint (see settings.css), so the desktop
+    // stays a soft blur instead of showing through.
+    window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 200))).is_ok()
 }
 
 #[cfg(target_os = "macos")]

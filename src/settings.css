@@ -20,7 +20,13 @@ html[data-glass="solid"] body {
 }
 
 html[data-glass="native"] body {
-  background: transparent;
+  /*
+   * The OS blurs the desktop; this tint keeps it from showing through too strongly.
+   * Warm copper at the bottom right, anthracite everywhere else.
+   */
+  background:
+    radial-gradient(80% 70% at 100% 100%, rgba(198, 123, 75, 0.22), rgba(198, 123, 75, 0) 70%),
+    rgba(40, 34, 31, 0.84);
 }
 
 .window {

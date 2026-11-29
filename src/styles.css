@@ -8,7 +8,7 @@
    * behind a window (on any OS). So the bubble uses a denser tint instead of blur to stay
    * readable over busy windows.
    */
-  --bubble-tint: rgba(46, 40, 37, 0.9);
+  --bubble-tint: rgba(46, 40, 37, 0.8);
   /* Clanky's size from the preferences, 0.75 to 1.5. */
   --scale: 1;
 }
@@ -161,9 +161,17 @@ input:focus-visible,
 .rim {
   border: 1px solid rgba(214, 140, 96, 0.6);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+    var(--glass-edge),
     0 18px 44px rgba(8, 10, 14, 0.5);
+}
+
+/* Keeps text crisp over whatever shows through the bubble. */
+.bubble .panel {
+  text-shadow: 0 1px 2px rgba(10, 8, 7, 0.45);
+}
+
+.bubble .panel :is(button, input, code, pre, .msg.you) {
+  text-shadow: none;
 }
 
 .tail-fill {
@@ -343,6 +351,20 @@ header {
   75% {
     content: "...";
   }
+}
+
+/* Speech bubble: only Clanky's latest reply, in full. Hover turns it into the chat. */
+.bubble.speech header,
+.bubble.speech .chips,
+.bubble.speech .well {
+  display: none;
+}
+
+.bubble.speech .log {
+  /* Room for a whole reply; replies are kept short, so this rarely scrolls. */
+  max-height: 440px;
+  padding-top: 16px;
+  padding-bottom: 16px;
 }
 
 .chips {

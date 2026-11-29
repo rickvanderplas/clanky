@@ -262,6 +262,8 @@ export const api = {
   onChatNudge: (cb: () => void): Promise<UnlistenFn> => listen("chat:nudge", () => cb()),
   /** The tray menu asks to open the bubble. */
   onChatOpen: (cb: () => void): Promise<UnlistenFn> => listen("chat:open", () => cb()),
+  /** The cursor moved onto (`true`) or off (`false`) Clanky and the bubble. */
+  onOverlayHover: (cb: (over: boolean) => void): Promise<UnlistenFn> => listen<boolean>("overlay:hover", (e) => cb(e.payload)),
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),

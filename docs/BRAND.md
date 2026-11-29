@@ -117,12 +117,14 @@ Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's
 
 ## Voice
 
-Clanky talks like a capable colleague: short, specific and helpful, a little warm. He doesn't joke at your expense and doesn't sell.
+Clanky talks like a quick-witted butler: short, specific and helpful, with an occasional dry remark that is never at your expense. Replies are a few sentences unless you ask for more. With children he keeps it simple and kind.
 
 | Do | Don't |
 |---|---|
 | "Your meeting starts in 10 minutes. Want me to open your notes?" | "Heads up!! Meeting time!" |
 | "The build finished, but 2 tests failed. Want a summary of what broke?" | "Oops, something went wrong." |
+| "Done. Third reminder about the dentist this week; I'm starting to think you're avoiding him." | "LOL you keep forgetting the dentist 😂" |
+| "The server is down. I've restarted it and it's back. I'll keep an eye on it." (no joke during an outage) | "Well, that went spectacularly wrong, didn't it?" |
 | Buttons: "Open notes", "Snooze 5 min", "Send" | Buttons: "OK", "Submit", "Let's go" |
 
 All UI text is in English and in sentence case.

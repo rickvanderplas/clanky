@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/clanky-core", "src-tauri"]
+members = ["crates/clanky-core", "crates/clanky-agent", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,5 +10,6 @@ license = "AGPL-3.0-only"
 
 [workspace.dependencies]
 clanky-core = { path = "crates/clanky-core" }
+clanky-agent = { path = "crates/clanky-agent" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

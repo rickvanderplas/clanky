@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/clanky-core", "crates/clanky-agent", "crates/clanky-code", "src-tauri"]
+members = ["crates/clanky-core", "crates/clanky-agent", "crates/clanky-code", "crates/clanky-sync", "crates/clanky-server", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

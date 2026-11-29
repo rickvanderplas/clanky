@@ -1,0 +1,16 @@
+[package]
+name = "clanky-sync"
+description = "Sync across devices for Clanky (ADR 0004): the hub's rules and the device client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clanky-agent = { path = "../clanky-agent" }
+serde.workspace = true
+serde_json.workspace = true
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+getrandom = "0.2"
+ureq = "2"

@@ -1,0 +1,14 @@
+[package]
+name = "clanky-server"
+description = "Clanky's own server: the hub that keeps every device in sync (ADR 0004)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clanky-agent = { path = "../clanky-agent" }
+clanky-sync = { path = "../clanky-sync" }
+serde.workspace = true
+serde_json.workspace = true
+tiny_http = "0.12"

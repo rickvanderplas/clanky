@@ -1,5 +1,6 @@
 /* The overlay: Clanky and the chat bubble. Copper glass, see docs/BRAND.md. */
 @import "./tokens.css";
+@import "./markdown.css";
 
 :root {
   /*
@@ -290,6 +291,7 @@ header {
 
 .msg.clanky {
   max-width: 94%;
+  white-space: normal;
   font-size: 16px;
   line-height: 1.5;
 }

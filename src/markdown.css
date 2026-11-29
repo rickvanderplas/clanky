@@ -1,0 +1,177 @@
+/*
+ * Markdown in Clanky's replies (chat bubble, project chat) and in Markdown artifacts.
+ * Sizes are relative, so it follows the text size of wherever it is shown. See docs/BRAND.md.
+ */
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  min-width: 0;
+  white-space: normal;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md h1,
+.md h2,
+.md h3 {
+  margin: 0;
+  white-space: normal;
+}
+
+.md h1,
+.md h2 {
+  font-family: "Young Serif", serif;
+  font-weight: 400;
+  font-size: 1.3em;
+  line-height: 1.25;
+  color: var(--cream);
+}
+
+.md h2 {
+  font-size: 1.15em;
+}
+
+.md h3 {
+  font-size: 1em;
+  font-weight: 600;
+  color: var(--cream);
+}
+
+.md strong {
+  font-weight: 600;
+  color: var(--cream);
+}
+
+.md del {
+  color: var(--muted);
+}
+
+.md a {
+  color: var(--copper-light);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.md a:hover {
+  color: var(--copper-hover);
+}
+
+.md code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: rgba(18, 14, 12, 0.45);
+  color: var(--copper-light);
+  font:
+    0.88em/1.4 ui-monospace,
+    "SF Mono",
+    Menlo,
+    Consolas,
+    monospace;
+}
+
+.md pre {
+  position: relative;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid rgba(214, 140, 96, 0.22);
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.5);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(239, 230, 210, 0.25) transparent;
+}
+
+.md pre[data-lang]::before {
+  content: attr(data-lang);
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.md pre code {
+  display: block;
+  padding: 0;
+  background: none;
+  color: var(--cream);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.3em;
+}
+
+.md li + li {
+  margin-top: 0.25em;
+}
+
+.md li > .md,
+.md li > ul,
+.md li > ol,
+.md li > p {
+  margin-top: 0.25em;
+}
+
+.md li::marker {
+  color: var(--copper);
+}
+
+.md li.task-item {
+  list-style: none;
+}
+
+.md .task {
+  margin-left: -1.2em;
+  color: var(--copper-light);
+}
+
+.md blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6em;
+  padding-left: 12px;
+  border-left: 2px solid var(--copper);
+  color: var(--muted);
+}
+
+.md hr {
+  width: 100%;
+  height: 1px;
+  margin: 0.2em 0;
+  border: 0;
+  background: var(--line);
+}
+
+.md .table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.md table {
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+
+.md th,
+.md td {
+  padding: 4px 10px 4px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md th {
+  font-weight: 600;
+  color: var(--cream);
+}

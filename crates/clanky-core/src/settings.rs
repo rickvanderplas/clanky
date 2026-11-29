@@ -120,6 +120,17 @@ impl Settings {
             .unwrap_or(default)
     }
 
+    /// All stored values.
+    pub fn snapshot(&self) -> Map<String, Value> {
+        self.data.lock().unwrap().clone()
+    }
+
+    /// Replaces all stored values and persists them immediately.
+    pub fn replace(&self, data: Map<String, Value>) -> io::Result<()> {
+        *self.data.lock().unwrap() = data.clone();
+        self.store.save(&self.namespace, &data)
+    }
+
     /// Stores `value` and persists the module's settings immediately.
     pub fn set<T: Serialize>(&self, key: &str, value: T) -> io::Result<()> {
         let snapshot = {

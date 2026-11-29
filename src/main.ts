@@ -2,18 +2,14 @@
  * The overlay: Clanky, and the chat bubble that pops open under him.
  * Window sizing is done in Rust (`overlay_fit`); this file only decides when.
  */
-import "@fontsource/schibsted-grotesk/400.css";
-import "@fontsource/schibsted-grotesk/400-italic.css";
-import "@fontsource/schibsted-grotesk/500.css";
-import "@fontsource/schibsted-grotesk/600.css";
-import "@fontsource/young-serif/400.css";
+import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
-import { api } from "./bridge";
+import { api, type Preferences } from "./bridge";
 import { Bubble } from "./chat";
 
-/** Window size with only Clanky in it. Must match `overlay::COLLAPSED` in Rust. */
-const COLLAPSED = { width: 168, height: 152 };
+/** Window width with only Clanky in it; the height follows his size. */
+const COLLAPSED_WIDTH = 168;
 /** Room around the bubble for its shadow. */
 const EXPANDED_WIDTH = 420;
 const SHADOW_SPACE = 48;
@@ -33,24 +29,48 @@ async function boot() {
   const avatar = new Avatar();
   avatar.element.tabIndex = 0;
   avatar.element.setAttribute("role", "button");
-  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move.");
+  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click for settings.");
   stage.prepend(avatar.element);
   const bubble = new Bubble(() => void close());
   holder.append(bubble.element);
 
   let nudging = 0; // id of the running nudge; 0 = none
+  let prefs: Preferences | undefined;
 
   const fit = () => {
     // offsetTop/offsetHeight ignore the pop animation's transform.
     const el = bubble.element;
-    const height = bubble.isOpen ? el.offsetTop + el.offsetHeight + SHADOW_SPACE : COLLAPSED.height;
-    return api.overlayFit(bubble.isOpen ? EXPANDED_WIDTH : COLLAPSED.width, height).catch(() => {});
+    const height = bubble.isOpen ? el.offsetTop + el.offsetHeight + SHADOW_SPACE : stage.offsetHeight;
+    return api.overlayFit(bubble.isOpen ? EXPANDED_WIDTH : COLLAPSED_WIDTH, height).catch(() => {});
   };
   new ResizeObserver(() => bubble.isOpen && void fit()).observe(bubble.element);
 
   const setNudge = (on: boolean) => {
     stage.classList.toggle("hop", on);
     badge.hidden = !on;
+  };
+
+  // Close the bubble after a while without activity, if the preferences say so.
+  let idleTimer = 0;
+  const resetIdle = () => {
+    clearTimeout(idleTimer);
+    const secs = prefs?.auto_close_secs ?? 0;
+    if (!bubble.isOpen || secs === 0) return;
+    idleTimer = window.setTimeout(() => {
+      // Never fold away a half-typed reply or a reply in progress.
+      if (bubble.isBusy) resetIdle();
+      else void close();
+    }, secs * 1000);
+  };
+  for (const ev of ["pointerdown", "keydown", "wheel"]) bubble.element.addEventListener(ev, resetIdle);
+
+  const applyPrefs = (p: Preferences) => {
+    prefs = p;
+    document.documentElement.style.setProperty("--scale", String(p.size / 100));
+    avatar.setMaxFps(p.fps);
+    bubble.setShowSuggestions(p.suggested_replies);
+    resetIdle();
+    if (!bubble.isOpen) void fit();
   };
 
   async function open(intro = false) {
@@ -65,11 +85,13 @@ async function boot() {
     }
     bubble.focus();
     void api.chatAcknowledge();
+    resetIdle();
     if (intro) await bubble.typeIntro(reducedMotion() ? 0 : TYPING_MS);
   }
 
   async function close() {
     if (!bubble.isOpen) return;
+    clearTimeout(idleTimer);
     bubble.element.classList.replace("pop-in", "pop-out");
     await sleep(reducedMotion() ? 0 : CLOSE_MS);
     bubble.element.hidden = true;
@@ -82,7 +104,8 @@ async function boot() {
     const id = ++nudging;
     setNudge(true);
     await sleep(NUDGE_MS);
-    if (nudging === id) await open(true);
+    // Without auto-open he keeps hopping until you click him.
+    if (nudging === id && prefs?.auto_open_chat !== false) await open(true);
   }
 
   // Click Clanky to open or close the chat; drag him to move the window.
@@ -102,6 +125,10 @@ async function boot() {
     if (bubble.isOpen) void close();
     else void open(nudging !== 0);
   });
+  avatar.element.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    void api.openSettings();
+  });
   avatar.element.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -111,10 +138,15 @@ async function boot() {
   });
 
   await api.onAvatarView((view) => void avatar.show(view));
-  await api.onChatView((view) => bubble.update(view));
+  await api.onChatView((view) => {
+    bubble.update(view);
+    resetIdle();
+  });
+  await api.onPrefs(applyPrefs);
   await api.onChatNudge(() => void nudge());
   await api.onChatOpen(() => void open());
 
+  applyPrefs(await api.prefs());
   void avatar.show(await api.avatarView());
   const chat = await api.chatView();
   bubble.update(chat);

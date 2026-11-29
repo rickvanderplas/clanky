@@ -16,6 +16,8 @@ export class Avatar {
   private startedAt = 0;
   private lastFrame = -1;
   private raf = 0;
+  /** Frame rate cap from the "Smoothness" preference. */
+  private maxFps = 60;
 
   constructor() {
     this.canvas.className = "clanky-sprite";
@@ -25,6 +27,12 @@ export class Avatar {
     this.element.className = "avatar";
     this.element.append(this.canvas);
     document.addEventListener("visibilitychange", () => (document.hidden ? cancelAnimationFrame(this.raf) : this.tick()));
+  }
+
+  setMaxFps(fps: number): void {
+    this.maxFps = fps;
+    this.startedAt = performance.now();
+    this.lastFrame = -1;
   }
 
   async show(view: AvatarView): Promise<void> {
@@ -61,7 +69,10 @@ export class Avatar {
     if (!view || document.hidden) return;
     const s: Pick<SpriteView, "frames" | "fps" | "loop"> =
       view.sprite && this.image ? view.sprite : { frames: 4, fps: view.status === "idle" ? 2 : 6, loop: true };
-    const raw = Math.floor(((performance.now() - this.startedAt) * s.fps) / 1000);
+    // At a lower cap, skip frames so the animation keeps its speed.
+    const fps = Math.min(s.fps, this.maxFps);
+    const step = Math.max(1, Math.round(s.fps / fps));
+    const raw = Math.floor(((performance.now() - this.startedAt) * fps) / 1000) * step;
     const frame = s.frames <= 1 ? 0 : s.loop ? raw % s.frames : Math.min(raw, s.frames - 1);
     if (frame !== this.lastFrame) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);

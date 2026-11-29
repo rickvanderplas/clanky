@@ -49,6 +49,7 @@ Everything Clanky can do lives in a Rust module. The kernel (`clanky-core`) star
 
 | Module | Does |
 |---|---|
+| `preferences` | What you set in the settings window (`preferences.json`). Service `PreferencesService` (`get`, `set`, `update`); event `PreferencesChanged` (UI: `prefs:changed`). Values are validated in Rust; the shell applies window and login settings, the UI applies size, fps and chat options. |
 | `status` | Tracks the status (`idle`, `thinking`, `needs_you`, ...; see `overlay/STATUSES.md`). `done` and `error` revert after 3 s. Service `StatusService`, event `StatusChanged`. |
 | `avatar` | Picks the animation for each status from the sprite manifest. Service `AvatarService`; the UI receives an `AvatarView` through the `avatar:view` event. |
 | `chat` | The conversation in the chat bubble. Service `ChatService` (`send`, `say`, `acknowledge`, `set_brain`); events `ChatChanged` (UI: `chat:view`) and `ChatNudge` (UI: `chat:nudge`). Replies come from a `Brain`; until the AI backend exists, `EchoBrain` repeats what you said. |

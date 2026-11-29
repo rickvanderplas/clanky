@@ -34,10 +34,17 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Clanky", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&talk, &say, &PredefinedMenuItem::separator(app)?, &quit],
+        &[
+            &talk,
+            &say,
+            &settings,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
     )?;
 
     static SAID: AtomicUsize = AtomicUsize::new(0);
@@ -51,6 +58,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "say" => {
                 if let Some(chat) = chat(app) {
                     chat.say(sample_line(SAID.fetch_add(1, Ordering::Relaxed)));
+                }
+            }
+            "settings" => {
+                if let Err(e) = crate::settings_window::open(app) {
+                    eprintln!("[clanky] could not open settings: {e}");
                 }
             }
             "quit" => app.exit(0),

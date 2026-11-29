@@ -43,6 +43,22 @@ export interface AppInfo {
   os: string;
 }
 
+export interface ChatMessage {
+  id: number;
+  author: "clanky" | "you";
+  text: string;
+}
+
+export interface ChatView {
+  messages: ChatMessage[];
+  suggestions: string[];
+  /** Working on a reply, nothing written yet. */
+  thinking: boolean;
+  /** Working on a reply (thinking or streaming). */
+  answering: boolean;
+  wants_to_talk: boolean;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   modules: () => invoke<ModuleStatus[]>("modules_list"),
@@ -50,4 +66,17 @@ export const api = {
   avatarView: () => invoke<AvatarView>("avatar_view"),
   onAvatarView: (cb: (view: AvatarView) => void): Promise<UnlistenFn> =>
     listen<AvatarView>("avatar:view", (e) => cb(e.payload)),
+
+  chatView: () => invoke<ChatView>("chat_view"),
+  chatSend: (text: string) => invoke<boolean>("chat_send", { text }),
+  chatAcknowledge: () => invoke<void>("chat_acknowledge"),
+  onChatView: (cb: (view: ChatView) => void): Promise<UnlistenFn> =>
+    listen<ChatView>("chat:view", (e) => cb(e.payload)),
+  /** Clanky wants to talk: nudge, then open the bubble. */
+  onChatNudge: (cb: () => void): Promise<UnlistenFn> => listen("chat:nudge", () => cb()),
+  /** The tray menu asks to open the bubble. */
+  onChatOpen: (cb: () => void): Promise<UnlistenFn> => listen("chat:open", () => cb()),
+
+  /** Resizes the overlay window around its content; Clanky stays in place. */
+  overlayFit: (width: number, height: number) => invoke<void>("overlay_fit", { width, height }),
 };

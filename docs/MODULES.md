@@ -55,4 +55,23 @@ Modules can offer tools to the agent harness through the `ToolRegistry` service.
 |---|---|
 | `status` | Tracks the status (`idle`, `thinking`, `needs_you`, ...; see `overlay/STATUSES.md`). `done` and `error` revert after 3 s. Service `StatusService`, event `StatusChanged`. |
 | `avatar` | Picks the animation for each status from the sprite manifest. Service `AvatarService`; the UI receives an `AvatarView` through the `avatar:view` event. |
+| `chat` | The conversation in the chat bubble. Service `ChatService` (`send`, `say`, `acknowledge`, `set_brain`); events `ChatChanged` (UI: `chat:view`) and `ChatNudge` (UI: `chat:nudge`). Replies come from a `Brain`; until the AI backend exists, `EchoBrain` repeats what you said. |
 | `agent` | Multi-user agent harness (crate `clanky-agent`). Services `ToolRegistry`, `Directory` (users and identities) and `MemoryStore`; built-in tools `memory_remember` and `memory_recall`. See [ADR 0001](adr/0001-agent-harness.md). |
+
+## Plugging in a brain
+
+The AI backend connects through one trait in `clanky_core::chat`:
+
+```rust
+pub trait Brain: Send + Sync {
+    fn reply(&self, request: BrainRequest<'_>, stream: &mut dyn ReplyStream)
+        -> Result<Reply, String>;
+}
+```
+
+- `request.inbound` says who is speaking (`speaker`, `None` for the local owner), in which conversation and over which channel. `request.history` is the conversation so far.
+- `reply` runs on its own background thread, so it may block. An async brain drives its future to completion here.
+- Call `stream.delta(text)` to show the reply while it is written. The returned `Reply` text is final and replaces the streamed text; its `suggestions` become reply chips.
+- An `Err` or a panic shows up in the chat as an error message; Clanky's status turns to `error`.
+
+Install it from a module that depends on `chat`: `ctx.require::<ChatService>()?.set_brain(Arc::new(MyBrain))`.

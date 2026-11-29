@@ -2,6 +2,7 @@
 //! call receives the [`Principal`] it runs for.
 
 use crate::identity::Principal;
+use crate::project::Project;
 use serde::Serialize;
 use serde_json::Value;
 use std::fmt;
@@ -37,6 +38,8 @@ pub struct ToolSpec {
 pub struct ToolContext<'a> {
     pub principal: &'a Principal,
     pub conversation_id: &'a str,
+    /// The project the conversation runs in, if any.
+    pub project: Option<&'a Project>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

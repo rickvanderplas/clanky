@@ -308,6 +308,7 @@ impl Agent {
         let ctx = ToolContext {
             principal,
             conversation_id: turn.conversation_id,
+            project: None,
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             tool.call(&ctx, call.input.clone())

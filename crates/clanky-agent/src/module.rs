@@ -20,6 +20,7 @@ use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
+use crate::project::{InMemoryProjects, ProjectService};
 use crate::provider::anthropic::AnthropicConfig;
 use crate::provider::claude_cli::ClaudeCliConfig;
 use crate::provider::openai::{OpenAiConfig, DEFAULT_BASE_URL};
@@ -302,6 +303,10 @@ impl Module for AgentModule {
 
         ctx.provide(self.tools.clone())?;
         ctx.provide(directory)?;
+        ctx.provide(Arc::new(ProjectService::new(
+            Arc::new(InMemoryProjects::new()),
+            memory.clone(),
+        )))?;
         ctx.provide(Arc::new(memory))
     }
 

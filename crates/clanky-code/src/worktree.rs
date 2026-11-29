@@ -59,20 +59,37 @@ pub fn slug(text: &str) -> String {
 }
 
 /// Internal git identity for checkpoints, which never leave the local repository.
-const CHECKPOINT_ID: [&str; 4] = ["-c", "user.name=Clanky", "-c", "user.email=clanky@localhost"];
+const CHECKPOINT_ID: [&str; 4] = [
+    "-c",
+    "user.name=Clanky",
+    "-c",
+    "user.email=clanky@localhost",
+];
 
 impl Worktree {
     /// Creates `<workdir>/<task>` on a new branch `feat/task-<task>-<slug>` from the
     /// repository's current `HEAD`.
     pub fn create(repo: &Path, workdir: &Path, task: u64, goal: &str) -> Result<Self, String> {
-        let base = git_text(repo, &["rev-parse", "HEAD"])
-            .map_err(|e| format!("{} is not a git repository with commits ({e})", repo.display()))?;
+        let base = git_text(repo, &["rev-parse", "HEAD"]).map_err(|e| {
+            format!(
+                "{} is not a git repository with commits ({e})",
+                repo.display()
+            )
+        })?;
         std::fs::create_dir_all(workdir).map_err(|e| e.to_string())?;
         let path = workdir.join(format!("task-{task}"));
         let branch = format!("feat/task-{task}-{}", slug(goal));
         git(
             repo,
-            &["worktree", "add", "-q", "-b", &branch, &path.display().to_string(), &base],
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &branch,
+                &path.display().to_string(),
+                &base,
+            ],
         )?;
         Ok(Self {
             repo: repo.to_path_buf(),
@@ -102,7 +119,15 @@ impl Worktree {
         git(&self.path, &["reset", "-q"])?;
         git(
             &self.path,
-            &["restore", "--source", checkpoint, "--staged", "--worktree", "--", "."],
+            &[
+                "restore",
+                "--source",
+                checkpoint,
+                "--staged",
+                "--worktree",
+                "--",
+                ".",
+            ],
         )?;
         git(&self.path, &["clean", "-fdq"])?;
         Ok(())
@@ -112,7 +137,10 @@ impl Worktree {
     pub fn changes(&self) -> Result<Vec<FileChange>, String> {
         git(&self.path, &["add", "-A", "-N"])?;
         let numstat = git_text(&self.path, &["diff", "--numstat", &self.base])?;
-        Ok(numstat.lines().filter_map(FileChange::parse_numstat).collect())
+        Ok(numstat
+            .lines()
+            .filter_map(FileChange::parse_numstat)
+            .collect())
     }
 
     /// The full patch against the base.
@@ -142,7 +170,12 @@ impl Worktree {
     fn remove_checkout(&self) -> Result<(), String> {
         git(
             &self.repo,
-            &["worktree", "remove", "--force", &self.path.display().to_string()],
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                &self.path.display().to_string(),
+            ],
         )?;
         Ok(())
     }
@@ -155,13 +188,19 @@ pub fn detect_test_command(dir: &Path) -> Option<String> {
     }
     let package = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&package).ok()?;
-    v["scripts"]["test"].is_string().then(|| "npm test --silent".into())
+    v["scripts"]["test"]
+        .is_string()
+        .then(|| "npm test --silent".into())
 }
 
 /// Runs `command` through the platform shell in `dir`.
 pub fn run_tests(dir: &Path, command: &str) -> TestRun {
     let started = std::time::Instant::now();
-    let (shell, flag) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+    let (shell, flag) = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
     let out = background_command(shell)
         .args([flag, command])
         .current_dir(dir)
@@ -218,7 +257,10 @@ mod tests {
 
     #[test]
     fn slugs_are_branch_safe() {
-        assert_eq!(slug("Fix the Safari export button!"), "fix-the-safari-export-button");
+        assert_eq!(
+            slug("Fix the Safari export button!"),
+            "fix-the-safari-export-button"
+        );
         assert_eq!(slug("???"), "task");
         assert!(slug(&"word ".repeat(30)).len() <= 40);
     }

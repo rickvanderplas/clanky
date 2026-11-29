@@ -66,7 +66,7 @@ struct Task {
     project: Project,
     ctx: ProjectContext,
     goal: String,
-    backend: String,
+    backend: Mutex<String>,
     test_command: Option<String>,
     resume: Option<String>,
     state: Mutex<TaskState>,
@@ -78,6 +78,8 @@ struct Task {
     pending: Mutex<HashMap<String, (PermissionRequest, Sender<PermissionAnswer>)>>,
     mcp_token: Mutex<Option<String>>,
     driving: Mutex<bool>,
+    /// Set while the task moves to another agent; the old run's end is not a failure.
+    switching: std::sync::atomic::AtomicBool,
 }
 
 struct Inner {
@@ -106,7 +108,10 @@ impl CodeService {
         mcp: Option<McpServer>,
         workdir: PathBuf,
     ) -> Self {
-        let default = backends.first().map(|b| b.id().to_string()).unwrap_or_default();
+        let default = backends
+            .first()
+            .map(|b| b.id().to_string())
+            .unwrap_or_default();
         Self {
             inner: Arc::new(Inner {
                 backends,
@@ -146,7 +151,11 @@ impl CodeService {
 
     /// Calls `listener` for every event of every task.
     pub fn subscribe(&self, listener: impl Fn(TaskId, &TaskEvent) + Send + Sync + 'static) {
-        self.inner.listeners.write().unwrap().push(Arc::new(listener));
+        self.inner
+            .listeners
+            .write()
+            .unwrap()
+            .push(Arc::new(listener));
     }
 
     fn task(&self, id: TaskId) -> Result<Arc<Task>, String> {
@@ -193,11 +202,19 @@ impl CodeService {
     }
 
     pub fn start(&self, req: StartTask) -> Result<TaskId, String> {
-        if req.project.role_of(&req.principal).map_or(true, |r| !r.can_write()) {
+        if req
+            .project
+            .role_of(&req.principal)
+            .map_or(true, |r| !r.can_write())
+        {
             return Err("you cannot start coding tasks in this project".into());
         }
-        if permission::decide(&self.inner.policy, &req.principal, crate::event::ActionKind::Edit, None)
-            == Decision::Deny
+        if permission::decide(
+            &self.inner.policy,
+            &req.principal,
+            crate::event::ActionKind::Edit,
+            None,
+        ) == Decision::Deny
         {
             return Err("you are not allowed to start coding tasks".into());
         }
@@ -220,7 +237,7 @@ impl CodeService {
             project: req.project,
             ctx,
             goal: req.goal,
-            backend,
+            backend: Mutex::new(backend),
             test_command: req.test_command,
             resume: req.resume,
             state: Mutex::new(TaskState::Starting),
@@ -232,9 +249,15 @@ impl CodeService {
             pending: Mutex::default(),
             mcp_token: Mutex::default(),
             driving: Mutex::new(true),
+            switching: Default::default(),
         });
         self.inner.tasks.lock().unwrap().insert(id, task.clone());
-        self.emit(&task, TaskEvent::State { state: TaskState::Starting });
+        self.emit(
+            &task,
+            TaskEvent::State {
+                state: TaskState::Starting,
+            },
+        );
         let svc = self.clone();
         std::thread::spawn(move || {
             if let Err(e) = svc.launch(&task) {
@@ -261,7 +284,23 @@ impl CodeService {
         task.checkpoints.lock().unwrap().push(wt.checkpoint()?);
         let cwd = wt.path.clone();
         *task.worktree.lock().unwrap() = Some(wt);
+        let backend = task.backend.lock().unwrap().clone();
+        self.start_agent(task, &backend, cwd, task.goal.clone(), task.resume.clone())
+    }
 
+    /// Starts `backend` in the task's worktree with `goal` as its first message.
+    fn start_agent(
+        &self,
+        task: &Arc<Task>,
+        backend: &str,
+        cwd: PathBuf,
+        goal: String,
+        resume: Option<String>,
+    ) -> Result<(), String> {
+        if let (Some(server), Some(old)) = (&self.inner.mcp, task.mcp_token.lock().unwrap().take())
+        {
+            server.handler.close(&old);
+        }
         let mcp = self.inner.mcp.as_ref().map(|server| {
             let sink = Arc::new(Sink {
                 svc: Arc::downgrade(&self.inner),
@@ -281,20 +320,78 @@ impl CodeService {
         });
         let spec = RunSpec {
             cwd,
-            goal: task.goal.clone(),
+            goal,
             instructions: task.ctx.instructions.clone(),
             extra_dirs: task.ctx.extra_dirs.clone(),
             mcp,
-            resume: task.resume.clone(),
+            resume,
         };
         let sink: Arc<dyn RunSink> = Arc::new(Sink {
             svc: Arc::downgrade(&self.inner),
             task: task.id,
         });
-        let run = self.backend(&task.backend)?.start(spec, sink).map_err(|e| e.0)?;
+        let run = self.backend(backend)?.start(spec, sink).map_err(|e| e.0)?;
         *task.run.lock().unwrap() = Some(run);
+        *task.backend.lock().unwrap() = backend.to_string();
+        self.emit(
+            task,
+            TaskEvent::Agent {
+                backend: backend.to_string(),
+            },
+        );
         self.set_state(task, TaskState::Running);
         Ok(())
+    }
+
+    /// Hands the task to another coding agent: it starts its own session in the same
+    /// worktree, with a summary of the conversation so far and `text` as the request.
+    pub fn switch_agent(
+        &self,
+        who: &Principal,
+        id: TaskId,
+        backend: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        let task = self.owned(who, id)?;
+        if *task.backend.lock().unwrap() == backend {
+            return self.send(who, id, text);
+        }
+        let b = self.backend(backend)?;
+        if !b.available() {
+            return Err(format!("{} is not installed", b.name()));
+        }
+        let cwd = task
+            .worktree
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|w| w.path.clone())
+            .ok_or("the task has no worktree yet")?;
+        task.switching.store(true, Ordering::SeqCst);
+        if let Some(run) = Self::current_run(&task) {
+            run.cancel();
+        }
+        // Wait for the old driver to notice and stop.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while *task.driving.lock().unwrap() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        task.switching.store(false, Ordering::SeqCst);
+        self.emit(&task, TaskEvent::UserMessage { text: text.into() });
+        let goal = handoff(&task.goal, &task.log.lock().unwrap(), text);
+        *task.session.lock().unwrap() = None;
+        self.start_agent(&task, backend, cwd, goal, None)?;
+        *task.driving.lock().unwrap() = true;
+        let svc = self.clone();
+        std::thread::spawn(move || svc.drive(&task));
+        Ok(())
+    }
+
+    /// The task's full patch against its base, for the diff view.
+    pub fn diff(&self, who: &Principal, id: TaskId) -> Result<String, String> {
+        let task = self.owned(who, id)?;
+        let wt = task.worktree.lock().unwrap().clone().ok_or("no worktree")?;
+        wt.diff()
     }
 
     fn current_run(task: &Task) -> Option<Arc<dyn Run>> {
@@ -310,6 +407,10 @@ impl CodeService {
         };
         loop {
             let result = run.wait();
+            if task.switching.load(Ordering::SeqCst) {
+                *task.driving.lock().unwrap() = false;
+                return;
+            }
             let ended = matches!(
                 state(task),
                 TaskState::Cancelled | TaskState::Rejected | TaskState::Accepted
@@ -333,7 +434,9 @@ impl CodeService {
     }
 
     fn review(&self, task: &Arc<Task>, agent_final: &str) {
-        let Some(wt) = task.worktree.lock().unwrap().clone() else { return };
+        let Some(wt) = task.worktree.lock().unwrap().clone() else {
+            return;
+        };
         if let Ok(cp) = wt.checkpoint() {
             task.checkpoints.lock().unwrap().push(cp);
         }
@@ -361,11 +464,22 @@ impl CodeService {
             None => TestRun::not_run(),
         };
         let summary = self.summarise(task, &wt, agent_final, tests);
-        self.emit(task, TaskEvent::Finished { summary: Box::new(summary) });
+        self.emit(
+            task,
+            TaskEvent::Finished {
+                summary: Box::new(summary),
+            },
+        );
         self.set_state(task, TaskState::Review);
     }
 
-    fn summarise(&self, task: &Task, wt: &Worktree, agent_final: &str, tests: TestRun) -> summary::RunSummary {
+    fn summarise(
+        &self,
+        task: &Task,
+        wt: &Worktree,
+        agent_final: &str,
+        tests: TestRun,
+    ) -> summary::RunSummary {
         let files = wt.changes().unwrap_or_default();
         let diff = wt.diff().unwrap_or_default();
         let facts = summary::facts(&wt.path, files, &diff, tests);
@@ -407,7 +521,13 @@ impl CodeService {
         Ok(())
     }
 
-    pub fn answer(&self, who: &Principal, id: TaskId, request: &str, answer: PermissionAnswer) -> Result<(), String> {
+    pub fn answer(
+        &self,
+        who: &Principal,
+        id: TaskId,
+        request: &str,
+        answer: PermissionAnswer,
+    ) -> Result<(), String> {
         let task = self.owned(who, id)?;
         let (req, tx) = task
             .pending
@@ -443,13 +563,20 @@ impl CodeService {
         if let Some(run) = Self::current_run(task) {
             run.cancel();
         }
-        if let (Some(server), Some(token)) = (&self.inner.mcp, task.mcp_token.lock().unwrap().take()) {
+        if let (Some(server), Some(token)) =
+            (&self.inner.mcp, task.mcp_token.lock().unwrap().take())
+        {
             server.handler.close(&token);
         }
     }
 
     /// Commits the work on the task branch and removes the worktree. Returns the branch.
-    pub fn accept(&self, who: &Principal, id: TaskId, message: Option<&str>) -> Result<String, String> {
+    pub fn accept(
+        &self,
+        who: &Principal,
+        id: TaskId,
+        message: Option<&str>,
+    ) -> Result<String, String> {
         let task = self.owned(who, id)?;
         self.ensure_reviewable(&task)?;
         let wt = task.worktree.lock().unwrap().clone().ok_or("no worktree")?;
@@ -488,7 +615,12 @@ impl CodeService {
         };
         wt.restore(&target)?;
         let summary = self.summarise(&task, &wt, "Rolled back the last turn.", TestRun::not_run());
-        self.emit(&task, TaskEvent::Finished { summary: Box::new(summary) });
+        self.emit(
+            &task,
+            TaskEvent::Finished {
+                summary: Box::new(summary),
+            },
+        );
         Ok(())
     }
 
@@ -518,7 +650,9 @@ impl CodeService {
         {
             let mut log = task.log.lock().unwrap();
             match (log.last_mut(), &event) {
-                (Some(TaskEvent::Text { text }), TaskEvent::Text { text: more }) => text.push_str(more),
+                (Some(TaskEvent::Text { text }), TaskEvent::Text { text: more }) => {
+                    text.push_str(more)
+                }
                 _ => log.push(event.clone()),
             }
         }
@@ -529,22 +663,50 @@ impl CodeService {
     }
 }
 
+/// The first message for an agent that takes over a task.
+fn handoff(goal: &str, log: &[TaskEvent], request: &str) -> String {
+    let mut history = String::new();
+    for e in log {
+        match e {
+            TaskEvent::UserMessage { text } => history.push_str(&format!("[Person]\n{text}\n\n")),
+            TaskEvent::Text { text } => history.push_str(&format!("[Previous agent]\n{text}\n\n")),
+            _ => {}
+        }
+    }
+    let skip = history.chars().count().saturating_sub(6000);
+    let history: String = history.chars().skip(skip).collect();
+    format!(
+        "You take over a coding task from another agent. Its work so far is already in this \
+worktree (see `git diff`).\n\n<task>\n{goal}\n</task>\n\n<conversation_so_far>\n{history}</conversation_so_far>\n\n{request}"
+    )
+}
+
 fn state(task: &Task) -> TaskState {
     *task.state.lock().unwrap()
 }
 
 fn info(t: &Task) -> TaskInfo {
+    let (branch, worktree) = match t.worktree.lock().unwrap().as_ref() {
+        Some(w) => (Some(w.branch.clone()), Some(w.path.clone())),
+        None => (None, None),
+    };
     TaskInfo {
         id: t.id,
         goal: t.goal.clone(),
-        backend: t.backend.clone(),
+        backend: t.backend.lock().unwrap().clone(),
         project: t.project.id.0,
         project_name: t.project.name.clone(),
         state: state(t),
-        branch: t.worktree.lock().unwrap().as_ref().map(|w| w.branch.clone()),
-        worktree: t.worktree.lock().unwrap().as_ref().map(|w| w.path.clone()),
+        branch,
+        worktree,
         session: t.session.lock().unwrap().clone(),
-        waiting: t.pending.lock().unwrap().values().map(|(r, _)| r.clone()).collect(),
+        waiting: t
+            .pending
+            .lock()
+            .unwrap()
+            .values()
+            .map(|(r, _)| r.clone())
+            .collect(),
     }
 }
 
@@ -574,8 +736,12 @@ impl RunSink for Sink {
                 return PermissionAnswer::Deny;
             }
             let project = task.project.id.to_string();
-            let decision =
-                permission::decide(&svc.inner.policy, &task.principal, request.kind, Some(&project));
+            let decision = permission::decide(
+                &svc.inner.policy,
+                &task.principal,
+                request.kind,
+                Some(&project),
+            );
             let automatic = |answer| {
                 svc.emit(
                     &task,
@@ -596,7 +762,12 @@ impl RunSink for Sink {
                         .lock()
                         .unwrap()
                         .insert(request.id.clone(), (request.clone(), tx));
-                    svc.emit(&task, TaskEvent::Permission { request: request.clone() });
+                    svc.emit(
+                        &task,
+                        TaskEvent::Permission {
+                            request: request.clone(),
+                        },
+                    );
                     svc.set_state(&task, TaskState::NeedsYou);
                     let answer = rx.recv().unwrap_or(PermissionAnswer::Deny);
                     svc.emit(
@@ -607,7 +778,9 @@ impl RunSink for Sink {
                             automatic: false,
                         },
                     );
-                    if state(&task) == TaskState::NeedsYou && task.pending.lock().unwrap().is_empty() {
+                    if state(&task) == TaskState::NeedsYou
+                        && task.pending.lock().unwrap().is_empty()
+                    {
                         svc.set_state(&task, TaskState::Running);
                     }
                     answer
@@ -648,7 +821,9 @@ mod tests {
                 (t.0.remove(0), t.1)
             };
             std::fs::write(self.spec.cwd.join(format!("file{n}.txt")), &text).unwrap();
-            self.sink.event(TaskEvent::Text { text: "Work".into() });
+            self.sink.event(TaskEvent::Text {
+                text: "Work".into(),
+            });
             self.sink.event(TaskEvent::Text { text: "ing".into() });
             let answer = self.sink.permission(PermissionRequest {
                 id: format!("p{n}"),
@@ -685,7 +860,11 @@ mod tests {
         fn available(&self) -> bool {
             true
         }
-        fn start(&self, spec: RunSpec, sink: Arc<dyn RunSink>) -> Result<Arc<dyn Run>, BackendError> {
+        fn start(
+            &self,
+            spec: RunSpec,
+            sink: Arc<dyn RunSink>,
+        ) -> Result<Arc<dyn Run>, BackendError> {
             let goal = spec.goal.clone();
             Ok(Arc::new(FakeRun {
                 spec,
@@ -725,7 +904,12 @@ mod tests {
         std::fs::write(repo.join("README.md"), "hi\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "init"]);
-        let svc = CodeService::new(vec![Arc::new(FakeBackend)], Arc::new(Policy::new()), None, root.join("work"));
+        let svc = CodeService::new(
+            vec![Arc::new(FakeBackend)],
+            Arc::new(Policy::new()),
+            None,
+            root.join("work"),
+        );
         let owner = Principal {
             user: UserId::new("owner"),
             role: Role::Owner,
@@ -737,7 +921,10 @@ mod tests {
             name: "Clanky".into(),
             owner: owner.user.clone(),
             instructions: String::new(),
-            sources: vec![Source::Repo { path: repo, remote: None }],
+            sources: vec![Source::Repo {
+                path: repo,
+                remote: None,
+            }],
             members: vec![],
             include_household: false,
             archived: false,
@@ -752,7 +939,11 @@ mod tests {
             if info.state == want {
                 return info;
             }
-            assert!(Instant::now() < deadline, "stuck in {:?}, wanted {want:?}", info.state);
+            assert!(
+                Instant::now() < deadline,
+                "stuck in {:?}, wanted {want:?}",
+                info.state
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -778,11 +969,17 @@ mod tests {
         let info = wait_for(&svc, &owner, id, TaskState::NeedsYou);
         assert_eq!(info.branch.as_deref(), Some("feat/task-1-add-a-file"));
         assert_eq!(info.waiting[0].title, "Bash: ls");
-        svc.answer(&owner, id, "p1", PermissionAnswer::AlwaysInProject).unwrap();
+        svc.answer(&owner, id, "p1", PermissionAnswer::AlwaysInProject)
+            .unwrap();
         wait_for(&svc, &owner, id, TaskState::Review);
 
         let events = svc.events(&owner, id).unwrap();
-        assert!(events.contains(&TaskEvent::Text { text: "Working".into() }), "text is merged in the log");
+        assert!(
+            events.contains(&TaskEvent::Text {
+                text: "Working".into()
+            }),
+            "text is merged in the log"
+        );
         let summary = events
             .iter()
             .find_map(|e| match e {
@@ -797,7 +994,14 @@ mod tests {
         // The follow-up runs without asking: "always in this project".
         svc.send(&owner, id, "Add another").unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while svc.events(&owner, id).unwrap().iter().filter(|e| matches!(e, TaskEvent::Finished { .. })).count() < 2 {
+        while svc
+            .events(&owner, id)
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e, TaskEvent::Finished { .. }))
+            .count()
+            < 2
+        {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -805,7 +1009,11 @@ mod tests {
         assert!(svc
             .events(&owner, id)
             .unwrap()
-            .contains(&TaskEvent::PermissionAnswered { id: "p2".into(), answer: PermissionAnswer::AllowOnce, automatic: true }));
+            .contains(&TaskEvent::PermissionAnswered {
+                id: "p2".into(),
+                answer: PermissionAnswer::AllowOnce,
+                automatic: true
+            }));
 
         // Undo the second turn, then accept.
         svc.undo(&owner, id).unwrap();

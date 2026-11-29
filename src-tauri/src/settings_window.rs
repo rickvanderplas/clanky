@@ -21,17 +21,36 @@ pub fn glass_mode() -> &'static str {
 
 /// Opens the settings window, or brings it to the front if it is already open.
 pub fn open(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(win) = app.get_webview_window(LABEL) {
+    open_glass_window(
+        app,
+        LABEL,
+        "settings.html",
+        "Clanky settings",
+        (880.0, 600.0),
+        (640.0, 460.0),
+    )
+}
+
+/// Opens a frameless glass window with its own title bar, or focuses it if it is open.
+pub fn open_glass_window(
+    app: &AppHandle,
+    label: &str,
+    page: &str,
+    title: &str,
+    size: (f64, f64),
+    min_size: (f64, f64),
+) -> tauri::Result<()> {
+    if let Some(win) = app.get_webview_window(label) {
         let _ = win.unminimize();
         win.show()?;
         return win.set_focus();
     }
 
     let glass_possible = cfg!(any(target_os = "windows", target_os = "macos"));
-    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings.html".into()))
-        .title("Clanky settings")
-        .inner_size(880.0, 600.0)
-        .min_inner_size(640.0, 460.0)
+    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
+        .title(title)
+        .inner_size(size.0, size.1)
+        .min_inner_size(min_size.0, min_size.1)
         .decorations(false)
         .transparent(glass_possible)
         // On Windows 11 the shadow also gives the window its rounded corners.

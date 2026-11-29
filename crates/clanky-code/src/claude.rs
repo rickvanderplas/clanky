@@ -125,14 +125,27 @@ pub fn kind_of(tool: &str) -> ActionKind {
 
 /// One line for the UI: the command, the path or the query.
 pub fn title_of(tool: &str, input: &Value) -> String {
-    let field = ["command", "file_path", "notebook_path", "path", "pattern", "url", "query"]
-        .iter()
-        .find_map(|k| input[*k].as_str());
+    let field = [
+        "command",
+        "file_path",
+        "notebook_path",
+        "path",
+        "pattern",
+        "url",
+        "query",
+    ]
+    .iter()
+    .find_map(|k| input[*k].as_str());
     let text = match field {
         Some(f) => format!("{tool}: {f}"),
         None => tool.to_string(),
     };
-    text.lines().next().unwrap_or_default().chars().take(200).collect()
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(200)
+        .collect()
 }
 
 /// The end of a turn.
@@ -407,8 +420,13 @@ mod tests {
         assert!(joined.contains("--append-system-prompt Use English."));
         assert!(joined.contains("--add-dir /docs"));
         assert!(joined.ends_with("--resume s1"));
-        let cfg: Value = serde_json::from_str(&a[a.iter().position(|x| x == "--mcp-config").unwrap() + 1]).unwrap();
-        assert_eq!(cfg["mcpServers"]["clanky"]["headers"]["Authorization"], "Bearer tok");
+        let cfg: Value =
+            serde_json::from_str(&a[a.iter().position(|x| x == "--mcp-config").unwrap() + 1])
+                .unwrap();
+        assert_eq!(
+            cfg["mcpServers"]["clanky"]["headers"]["Authorization"],
+            "Bearer tok"
+        );
 
         let mut bare = spec();
         bare.instructions = "  ".into();
@@ -437,7 +455,12 @@ mod tests {
             }
         }
         assert_eq!(events[0], TaskEvent::Session { id: "abc".into() });
-        assert_eq!(events[1], TaskEvent::Text { text: "On it".into() });
+        assert_eq!(
+            events[1],
+            TaskEvent::Text {
+                text: "On it".into()
+            }
+        );
         assert_eq!(
             events[2],
             TaskEvent::ToolUse {

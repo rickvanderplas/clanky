@@ -11,16 +11,32 @@ use serde_json::json;
 /// The policy entry for an action kind.
 pub fn spec_for(kind: ActionKind) -> ToolSpec {
     let (name, effect, description) = match kind {
-        ActionKind::Read => ("code_agent_read", Effect::Read, "A coding agent reads files"),
+        ActionKind::Read => (
+            "code_agent_read",
+            Effect::Read,
+            "A coding agent reads files",
+        ),
         ActionKind::Edit => (
             "code_agent_edit",
             Effect::Write,
             "A coding agent changes files in its task worktree",
         ),
         // Commands are not sandboxed on every OS, so they need a yes by default.
-        ActionKind::Execute => ("code_agent_execute", Effect::External, "A coding agent runs a command"),
-        ActionKind::Network => ("code_agent_network", Effect::External, "A coding agent uses the network"),
-        ActionKind::Other => ("code_agent_other", Effect::External, "A coding agent uses another tool"),
+        ActionKind::Execute => (
+            "code_agent_execute",
+            Effect::External,
+            "A coding agent runs a command",
+        ),
+        ActionKind::Network => (
+            "code_agent_network",
+            Effect::External,
+            "A coding agent uses the network",
+        ),
+        ActionKind::Other => (
+            "code_agent_other",
+            Effect::External,
+            "A coding agent uses another tool",
+        ),
     };
     ToolSpec {
         name: name.into(),
@@ -30,7 +46,12 @@ pub fn spec_for(kind: ActionKind) -> ToolSpec {
     }
 }
 
-pub fn decide(policy: &Policy, principal: &Principal, kind: ActionKind, project: Option<&str>) -> Decision {
+pub fn decide(
+    policy: &Policy,
+    principal: &Principal,
+    kind: ActionKind,
+    project: Option<&str>,
+) -> Decision {
     policy.decide_in(principal, &spec_for(kind), project)
 }
 
@@ -48,14 +69,37 @@ mod tests {
             assurance: Assurance::Verified,
             display_name: "Rick".into(),
         };
-        assert_eq!(decide(&policy, &owner, ActionKind::Read, None), Decision::Allow);
-        assert_eq!(decide(&policy, &owner, ActionKind::Edit, None), Decision::Allow);
-        assert_eq!(decide(&policy, &owner, ActionKind::Execute, Some("1")), Decision::Confirm);
-        policy.set_override(owner.user.clone(), "code_agent_execute", Some("1"), Decision::Allow);
-        assert_eq!(decide(&policy, &owner, ActionKind::Execute, Some("1")), Decision::Allow);
-        assert_eq!(decide(&policy, &owner, ActionKind::Execute, Some("2")), Decision::Confirm);
+        assert_eq!(
+            decide(&policy, &owner, ActionKind::Read, None),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&policy, &owner, ActionKind::Edit, None),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&policy, &owner, ActionKind::Execute, Some("1")),
+            Decision::Confirm
+        );
+        policy.set_override(
+            owner.user.clone(),
+            "code_agent_execute",
+            Some("1"),
+            Decision::Allow,
+        );
+        assert_eq!(
+            decide(&policy, &owner, ActionKind::Execute, Some("1")),
+            Decision::Allow
+        );
+        assert_eq!(
+            decide(&policy, &owner, ActionKind::Execute, Some("2")),
+            Decision::Confirm
+        );
 
         let guest = Principal::guest();
-        assert_eq!(decide(&policy, &guest, ActionKind::Edit, None), Decision::Deny);
+        assert_eq!(
+            decide(&policy, &guest, ActionKind::Edit, None),
+            Decision::Deny
+        );
     }
 }

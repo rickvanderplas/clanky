@@ -98,6 +98,11 @@ pub enum TaskEvent {
         /// True when Clanky's policy decided without asking.
         automatic: bool,
     },
+    /// Which coding agent works on the task: once at the start, and again when the
+    /// person hands the task to another agent.
+    Agent {
+        backend: String,
+    },
     /// The person's own message, sent into the run.
     UserMessage {
         text: String,

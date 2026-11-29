@@ -7,7 +7,9 @@
 //! does not offer file or terminal access to the agent; agents use their own.
 
 use crate::backend::{BackendError, CodingBackend, McpEndpoint, Run, RunSink, RunSpec};
-use crate::event::{ActionKind, PermissionAnswer, PermissionRequest, PlanStep, StepStatus, TaskEvent};
+use crate::event::{
+    ActionKind, PermissionAnswer, PermissionRequest, PlanStep, StepStatus, TaskEvent,
+};
 use clanky_agent::module::{background_command, find_program};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -478,12 +480,18 @@ mod tests {
             json!({"optionId": "a2", "kind": "allow_always"}),
             json!({"optionId": "r1", "kind": "reject_once"}),
         ];
-        assert_eq!(pick_option(&options, PermissionAnswer::AllowOnce).as_deref(), Some("a1"));
+        assert_eq!(
+            pick_option(&options, PermissionAnswer::AllowOnce).as_deref(),
+            Some("a1")
+        );
         assert_eq!(
             pick_option(&options, PermissionAnswer::AlwaysInProject).as_deref(),
             Some("a1")
         );
-        assert_eq!(pick_option(&options, PermissionAnswer::Deny).as_deref(), Some("r1"));
+        assert_eq!(
+            pick_option(&options, PermissionAnswer::Deny).as_deref(),
+            Some("r1")
+        );
         assert_eq!(pick_option(&options[..2], PermissionAnswer::Deny), None);
     }
 
@@ -512,7 +520,9 @@ mod tests {
                 title: "cargo test".into()
             }
         );
-        assert!(matches!(&events[2], TaskEvent::Plan { steps } if steps[0].status == StepStatus::Pending));
+        assert!(
+            matches!(&events[2], TaskEvent::Plan { steps } if steps[0].status == StepStatus::Pending)
+        );
     }
 
     #[test]
@@ -521,7 +531,10 @@ mod tests {
             url: "http://127.0.0.1:1/mcp".into(),
             token: "t".into(),
         };
-        assert_eq!(mcp_servers(Some(&m), true)[0]["headers"][0]["value"], "Bearer t");
+        assert_eq!(
+            mcp_servers(Some(&m), true)[0]["headers"][0]["value"],
+            "Bearer t"
+        );
         assert_eq!(mcp_servers(Some(&m), false), json!([]));
     }
 }

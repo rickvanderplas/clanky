@@ -5,8 +5,10 @@ mod bridge;
 mod overlay;
 mod settings_window;
 mod tray;
+mod workspace_window;
 
 use clanky_agent::AgentModule;
+use clanky_code::CodeModule;
 use clanky_core::avatar::AvatarModule;
 use clanky_core::chat::ChatModule;
 use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesService};
@@ -42,6 +44,8 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(PresenceModule::default())?;
     let database = app.path().app_data_dir()?.join("clanky.db");
     kernel.register(AgentModule::new().with_database(database))?;
+    let worktrees = app.path().app_data_dir()?.join("worktrees");
+    kernel.register(CodeModule::new(worktrees))?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -98,6 +102,7 @@ pub fn run() {
         .setup(|app| {
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
+            bridge::forward_code_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
@@ -138,6 +143,18 @@ pub fn run() {
             bridge::connections_set_api_key,
             bridge::connections_claude_login,
             bridge::connections_refresh,
+            bridge::workspace_open,
+            bridge::code_overview,
+            bridge::code_events,
+            bridge::code_diff,
+            bridge::code_add_repo,
+            bridge::code_start,
+            bridge::code_send,
+            bridge::code_answer,
+            bridge::code_cancel,
+            bridge::code_accept,
+            bridge::code_reject,
+            bridge::code_undo,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

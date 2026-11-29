@@ -147,8 +147,12 @@ pub fn declared_symbol(line: &str) -> Option<String> {
     };
     // Rust
     if let Some(rest) = l.strip_prefix("pub ") {
-        let rest = rest.trim_start_matches("async ").trim_start_matches("unsafe ");
-        for kw in ["fn ", "struct ", "enum ", "trait ", "type ", "const ", "static ", "mod "] {
+        let rest = rest
+            .trim_start_matches("async ")
+            .trim_start_matches("unsafe ");
+        for kw in [
+            "fn ", "struct ", "enum ", "trait ", "type ", "const ", "static ", "mod ",
+        ] {
             if let Some(r) = rest.strip_prefix(kw) {
                 return ident(r);
             }
@@ -161,7 +165,15 @@ pub fn declared_symbol(line: &str) -> Option<String> {
             .trim_start_matches("default ")
             .trim_start_matches("async ")
             .trim_start_matches("declare ");
-        for kw in ["function ", "class ", "interface ", "type ", "const ", "let ", "enum "] {
+        for kw in [
+            "function ",
+            "class ",
+            "interface ",
+            "type ",
+            "const ",
+            "let ",
+            "enum ",
+        ] {
             if let Some(r) = rest.strip_prefix(kw) {
                 return ident(r.trim_start_matches('*'));
             }
@@ -231,7 +243,11 @@ fn contains_word(text: &str, word: &str) -> bool {
 }
 
 /// Untouched files that use a removed or changed public symbol.
-pub fn callers_at_risk(root: &Path, changes: &[SymbolChange], touched: &[String]) -> Vec<CallerAtRisk> {
+pub fn callers_at_risk(
+    root: &Path,
+    changes: &[SymbolChange],
+    touched: &[String],
+) -> Vec<CallerAtRisk> {
     let symbols: Vec<&str> = changes
         .iter()
         .filter(|c| c.change != SymbolChangeKind::Added && c.symbol.len() > 2)
@@ -243,7 +259,9 @@ pub fn callers_at_risk(root: &Path, changes: &[SymbolChange], touched: &[String]
     }
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -265,7 +283,9 @@ pub fn callers_at_risk(root: &Path, changes: &[SymbolChange], touched: &[String]
             if touched.contains(&rel) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
             for s in &symbols {
                 if contains_word(&text, s) {
                     out.push(CallerAtRisk {
@@ -310,7 +330,11 @@ pub fn facts(root: &Path, files: Vec<FileChange>, diff: &str, tests: TestRun) ->
     let touched: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
     Facts {
         callers_at_risk: callers_at_risk(root, &public, &touched),
-        sensitive_files: touched.iter().filter(|p| is_sensitive(p)).cloned().collect(),
+        sensitive_files: touched
+            .iter()
+            .filter(|p| is_sensitive(p))
+            .cloned()
+            .collect(),
         public_changes: public,
         files,
         tests,
@@ -338,13 +362,24 @@ pub fn risk_floor(f: &Facts) -> Risk {
 /// True if the agent says the tests pass.
 fn claims_tests_pass(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["tests pass", "tests passed", "all tests are passing", "tests are green", "all green"]
-        .iter()
-        .any(|p| t.contains(p))
+    [
+        "tests pass",
+        "tests passed",
+        "all tests are passing",
+        "tests are green",
+        "all green",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
 }
 
 /// Combines facts and narrative. This is the only way a [`RunSummary`] is made.
-pub fn cross_check(request: &str, agent_final: &str, facts: Facts, narrative: Option<Narrative>) -> RunSummary {
+pub fn cross_check(
+    request: &str,
+    agent_final: &str,
+    facts: Facts,
+    narrative: Option<Narrative>,
+) -> RunSummary {
     let mut warnings = vec![];
     let unchecked = narrative.is_none();
     let n = narrative.unwrap_or_else(|| Narrative {
@@ -367,7 +402,11 @@ pub fn cross_check(request: &str, agent_final: &str, facts: Facts, narrative: Op
     if !unknown.is_empty() {
         warnings.push(format!(
             "The summary mentioned things that are not in the change: {}",
-            unknown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            unknown
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     if facts.tests.state == TestState::Failed && claims_tests_pass(agent_final) {
@@ -382,7 +421,12 @@ pub fn cross_check(request: &str, agent_final: &str, facts: Facts, narrative: Op
     let mut watch_for: Vec<String> = facts
         .callers_at_risk
         .iter()
-        .map(|c| format!("{} uses {}, which changed, and was not updated", c.file, c.symbol))
+        .map(|c| {
+            format!(
+                "{} uses {}, which changed, and was not updated",
+                c.file, c.symbol
+            )
+        })
         .collect();
     watch_for.extend(
         facts
@@ -548,11 +592,26 @@ mod tests {
 
     #[test]
     fn risk_has_a_floor_from_the_facts() {
-        assert_eq!(risk_floor(&facts_with(TestState::Passed, false, false)), Risk::Low);
-        assert_eq!(risk_floor(&facts_with(TestState::NotRun, false, false)), Risk::Medium);
-        assert_eq!(risk_floor(&facts_with(TestState::Passed, true, false)), Risk::Medium);
-        assert_eq!(risk_floor(&facts_with(TestState::NotRun, true, true)), Risk::High);
-        assert_eq!(risk_floor(&facts_with(TestState::Failed, false, false)), Risk::High);
+        assert_eq!(
+            risk_floor(&facts_with(TestState::Passed, false, false)),
+            Risk::Low
+        );
+        assert_eq!(
+            risk_floor(&facts_with(TestState::NotRun, false, false)),
+            Risk::Medium
+        );
+        assert_eq!(
+            risk_floor(&facts_with(TestState::Passed, true, false)),
+            Risk::Medium
+        );
+        assert_eq!(
+            risk_floor(&facts_with(TestState::NotRun, true, true)),
+            Risk::High
+        );
+        assert_eq!(
+            risk_floor(&facts_with(TestState::Failed, false, false)),
+            Risk::High
+        );
         assert!(is_sensitive(".github/workflows/ci.yml"));
         assert!(is_sensitive("src-tauri/Cargo.toml"));
         assert!(!is_sensitive("src/lib.rs"));
@@ -580,7 +639,12 @@ mod tests {
         assert!(s.watch_for[0].contains("src/main.rs uses parse"));
         assert!(!s.unchecked_narrative);
 
-        let plain = cross_check("x", "I changed it.", facts_with(TestState::Passed, false, false), None);
+        let plain = cross_check(
+            "x",
+            "I changed it.",
+            facts_with(TestState::Passed, false, false),
+            None,
+        );
         assert!(plain.unchecked_narrative);
         assert_eq!(plain.what_changed, "I changed it.");
         assert_eq!(plain.risk, Risk::Low);
@@ -588,7 +652,10 @@ mod tests {
 
     #[test]
     fn parses_narrative_json_from_model_text() {
-        let n = parse_narrative("Here you go:\n{\"what_changed\":\"X\",\"risk\":\"medium\",\"follow_ups\":[\"Ask\"]}\n").unwrap();
+        let n = parse_narrative(
+            "Here you go:\n{\"what_changed\":\"X\",\"risk\":\"medium\",\"follow_ups\":[\"Ask\"]}\n",
+        )
+        .unwrap();
         assert_eq!(n.risk, Some(Risk::Medium));
         assert_eq!(n.follow_ups, ["Ask"]);
         assert!(parse_narrative("no json").is_err());

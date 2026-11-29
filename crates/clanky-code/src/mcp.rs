@@ -10,12 +10,15 @@ use crate::event::{ActionKind, PermissionAnswer, PermissionRequest};
 use clanky_agent::{Decision, Policy, Principal, Project, ToolContext, ToolRegistry, ToolSpec};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const APPROVE_TOOL: &str = "approve";
 const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// The bearer token matches no open session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownSession;
 
 /// Asks for permission on behalf of a session; blocks until answered.
 pub type Approver = Arc<dyn Fn(PermissionRequest) -> PermissionAnswer + Send + Sync>;
@@ -92,7 +95,7 @@ impl McpHandler {
 
     /// Handles one JSON-RPC message for the session behind `token`. `None` means "no
     /// response" (a notification); `Err` means the token is unknown.
-    pub fn handle(&self, token: &str, msg: &Value) -> Result<Option<Value>, ()> {
+    pub fn handle(&self, token: &str, msg: &Value) -> Result<Option<Value>, UnknownSession> {
         let session = self
             .inner
             .sessions
@@ -100,7 +103,7 @@ impl McpHandler {
             .unwrap()
             .get(token)
             .cloned()
-            .ok_or(())?;
+            .ok_or(UnknownSession)?;
         let Some(id) = msg.get("id").cloned() else {
             return Ok(None);
         };
@@ -147,9 +150,7 @@ impl McpHandler {
     fn call(&self, session: &McpSession, params: &Value) -> Value {
         let name = params["name"].as_str().unwrap_or_default();
         let args = params["arguments"].clone();
-        let text_result = |text: String, is_error: bool| {
-            json!({"content": [{"type": "text", "text": text}], "isError": is_error})
-        };
+        let text_result = |text: String, is_error: bool| json!({"content": [{"type": "text", "text": text}], "isError": is_error});
         if name == APPROVE_TOOL {
             return text_result(self.approve(session, &args).to_string(), false);
         }
@@ -157,22 +158,23 @@ impl McpHandler {
             return text_result(format!("unknown tool {name}"), true);
         };
         let project = Self::project_key(session);
-        let allowed = match self
-            .inner
-            .policy
-            .decide_in(&session.principal, tool.spec(), project.as_deref())
-        {
-            Decision::Allow => true,
-            Decision::Deny => false,
-            Decision::Confirm => (session.approver)(PermissionRequest {
-                id: format!("mcp-{}", random_hex()),
-                tool: name.into(),
-                kind: ActionKind::Other,
-                title: format!("Clanky tool {name}"),
-                input: args.clone(),
-            })
-            .allows(),
-        };
+        let allowed =
+            match self
+                .inner
+                .policy
+                .decide_in(&session.principal, tool.spec(), project.as_deref())
+            {
+                Decision::Allow => true,
+                Decision::Deny => false,
+                Decision::Confirm => (session.approver)(PermissionRequest {
+                    id: format!("mcp-{}", random_hex()),
+                    tool: name.into(),
+                    kind: ActionKind::Other,
+                    title: format!("Clanky tool {name}"),
+                    input: args.clone(),
+                })
+                .allows(),
+            };
         if !allowed {
             return text_result(format!("{name} was not allowed"), true);
         }
@@ -277,7 +279,11 @@ fn serve(handler: &McpHandler, mut request: tiny_http::Request) {
     use tiny_http::{Header, Method, Response};
     let respond = |request: tiny_http::Request, code: u16, body: String| {
         let header = Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
-        let _ = request.respond(Response::from_string(body).with_status_code(code).with_header(header));
+        let _ = request.respond(
+            Response::from_string(body)
+                .with_status_code(code)
+                .with_header(header),
+        );
     };
     if request.url() != "/mcp" {
         return respond(request, 404, String::new());
@@ -292,7 +298,7 @@ fn serve(handler: &McpHandler, mut request: tiny_http::Request) {
         .and_then(|h| h.value.as_str().strip_prefix("Bearer ").map(String::from))
         .unwrap_or_default();
     let mut body = String::new();
-    if request.as_reader().read_to_string(&mut body).is_err() {
+    if std::io::Read::read_to_string(request.as_reader(), &mut body).is_err() {
         return respond(request, 400, String::new());
     }
     let Ok(msg) = serde_json::from_str::<Value>(&body) else {
@@ -305,14 +311,14 @@ fn serve(handler: &McpHandler, mut request: tiny_http::Request) {
             match reply(m) {
                 Ok(Some(r)) => replies.push(r),
                 Ok(None) => {}
-                Err(()) => return respond(request, 401, String::new()),
+                Err(UnknownSession) => return respond(request, 401, String::new()),
             }
         }
-        (!replies.is_empty()).then(|| Value::Array(replies))
+        (!replies.is_empty()).then_some(Value::Array(replies))
     } else {
         match reply(&msg) {
             Ok(r) => r,
-            Err(()) => return respond(request, 401, String::new()),
+            Err(UnknownSession) => return respond(request, 401, String::new()),
         }
     };
     match out {
@@ -325,6 +331,7 @@ fn serve(handler: &McpHandler, mut request: tiny_http::Request) {
 mod tests {
     use super::*;
     use clanky_agent::{Assurance, Effect, Role, Tool, ToolError, UserId};
+    use std::io::Read;
 
     struct Echo(ToolSpec);
 
@@ -362,15 +369,22 @@ mod tests {
 
     fn handler() -> McpHandler {
         let tools = Arc::new(ToolRegistry::new());
-        tools.register("t", echo("memory_recall", Effect::Read)).unwrap();
-        tools.register("t", echo("shop_buy", Effect::External)).unwrap();
+        tools
+            .register("t", echo("memory_recall", Effect::Read))
+            .unwrap();
+        tools
+            .register("t", echo("shop_buy", Effect::External))
+            .unwrap();
         McpHandler::new(tools, Arc::new(Policy::new()))
     }
 
     fn call(h: &McpHandler, token: &str, method: &str, params: Value) -> Value {
-        h.handle(token, &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
-            .unwrap()
-            .unwrap()
+        h.handle(
+            token,
+            &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}),
+        )
+        .unwrap()
+        .unwrap()
     }
 
     #[test]
@@ -384,10 +398,17 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(names, ["memory_recall", "approve"]);
-        assert!(h.handle("nope", &json!({"id": 1, "method": "ping"})).is_err());
-        assert_eq!(h.handle(&child, &json!({"method": "notifications/initialized"})), Ok(None));
+        assert!(h
+            .handle("nope", &json!({"id": 1, "method": "ping"}))
+            .is_err());
+        assert_eq!(
+            h.handle(&child, &json!({"method": "notifications/initialized"})),
+            Ok(None)
+        );
         h.close(&child);
-        assert!(h.handle(&child, &json!({"id": 1, "method": "ping"})).is_err());
+        assert!(h
+            .handle(&child, &json!({"id": 1, "method": "ping"}))
+            .is_err());
     }
 
     #[test]
@@ -395,12 +416,27 @@ mod tests {
         let h = handler();
         let yes = h.open(session(Role::Owner, PermissionAnswer::AllowOnce));
         let no = h.open(session(Role::Owner, PermissionAnswer::Deny));
-        let r = call(&h, &yes, "tools/call", json!({"name": "memory_recall", "arguments": {"say": "hi"}}));
+        let r = call(
+            &h,
+            &yes,
+            "tools/call",
+            json!({"name": "memory_recall", "arguments": {"say": "hi"}}),
+        );
         assert_eq!(r["result"]["content"][0]["text"], "Rick \"hi\"");
         // External needs confirmation for the owner.
-        let r = call(&h, &yes, "tools/call", json!({"name": "shop_buy", "arguments": {}}));
+        let r = call(
+            &h,
+            &yes,
+            "tools/call",
+            json!({"name": "shop_buy", "arguments": {}}),
+        );
         assert_eq!(r["result"]["isError"], false);
-        let r = call(&h, &no, "tools/call", json!({"name": "shop_buy", "arguments": {}}));
+        let r = call(
+            &h,
+            &no,
+            "tools/call",
+            json!({"name": "shop_buy", "arguments": {}}),
+        );
         assert_eq!(r["result"]["isError"], true);
     }
 
@@ -422,15 +458,32 @@ mod tests {
     #[test]
     fn serves_over_http() {
         let server = McpServer::start(handler()).unwrap();
-        let token = server.handler.open(session(Role::Owner, PermissionAnswer::AllowOnce));
-        let post = |auth: &str, body: &str| {
-            ureq_post(server.url(), auth, body)
-        };
-        let (code, body) = post(&format!("Bearer {token}"), r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+        let token = server
+            .handler
+            .open(session(Role::Owner, PermissionAnswer::AllowOnce));
+        let post = |auth: &str, body: &str| ureq_post(server.url(), auth, body);
+        let (code, body) = post(
+            &format!("Bearer {token}"),
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        );
         assert_eq!(code, 200);
         assert!(body.contains("\"serverInfo\""));
-        assert_eq!(post("Bearer wrong", r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#).0, 401);
-        assert_eq!(post(&format!("Bearer {token}"), r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).0, 202);
+        assert_eq!(
+            post(
+                "Bearer wrong",
+                r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#
+            )
+            .0,
+            401
+        );
+        assert_eq!(
+            post(
+                &format!("Bearer {token}"),
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+            )
+            .0,
+            202
+        );
     }
 
     /// Minimal HTTP POST over a TCP socket, to avoid a client dependency in tests.

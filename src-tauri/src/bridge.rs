@@ -2,7 +2,12 @@
 //! Each module that the UI needs gets its commands here, grouped per module.
 
 use crate::AppState;
-use clanky_agent::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
+use clanky_agent::{
+    ConnectionsService, ConnectionsUpdate, ConnectionsView, Directory, Principal, ProjectContext,
+    ProjectId, ProjectService, Source,
+};
+use clanky_code::service::BackendInfo;
+use clanky_code::{CodeService, PermissionAnswer, StartTask, TaskEvent, TaskId, TaskInfo};
 use clanky_core::avatar::{AvatarService, AvatarView};
 use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
 use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
@@ -226,4 +231,181 @@ pub async fn connections_claude_login(state: State<'_, AppState>) -> Result<(), 
 #[tauri::command]
 pub async fn connections_refresh(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
     Ok(service::<ConnectionsService>(&state)?.refresh())
+}
+
+// --- coding workspace ---
+
+/// Payload of [`CODE_EVENT`].
+#[derive(Clone, Serialize)]
+pub struct CodeEventPayload {
+    pub task: TaskId,
+    pub event: TaskEvent,
+}
+
+/// Every event of every coding task; the workspace filters by task.
+pub const CODE_EVENT: &str = "code:event";
+
+/// Forwards coding task events to the workspace window.
+pub fn forward_code_events(app: &AppHandle, kernel: &Kernel) {
+    if let Some(code) = kernel.services().get::<CodeService>() {
+        let handle = app.clone();
+        code.subscribe(move |task, event| {
+            let _ = handle.emit(
+                CODE_EVENT,
+                CodeEventPayload {
+                    task,
+                    event: event.clone(),
+                },
+            );
+        });
+    }
+}
+
+/// The person at this desktop.
+fn desktop_principal(state: &State<AppState>) -> Result<Principal, String> {
+    Ok(service::<Directory>(state)?.resolve("desktop", None))
+}
+
+#[derive(Serialize)]
+pub struct CodeProject {
+    pub id: u64,
+    pub name: String,
+    pub repo: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct CodeOverview {
+    pub projects: Vec<CodeProject>,
+    pub tasks: Vec<TaskInfo>,
+    pub agents: Vec<BackendInfo>,
+}
+
+#[tauri::command]
+pub async fn workspace_open(app: AppHandle) -> Result<(), String> {
+    crate::workspace_window::open(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn code_overview(state: State<AppState>) -> Result<CodeOverview, String> {
+    let who = desktop_principal(&state)?;
+    let code = service::<CodeService>(&state)?;
+    let projects = service::<ProjectService>(&state)?
+        .list(&who, false)
+        .into_iter()
+        .map(|p| CodeProject {
+            id: p.id.0,
+            repo: ProjectContext::of(&p).repo.map(|r| r.display().to_string()),
+            name: p.name,
+        })
+        .collect();
+    Ok(CodeOverview {
+        projects,
+        tasks: code.list(&who),
+        agents: code.backends(),
+    })
+}
+
+#[tauri::command]
+pub fn code_events(state: State<AppState>, task: TaskId) -> Result<Vec<TaskEvent>, String> {
+    service::<CodeService>(&state)?.events(&desktop_principal(&state)?, task)
+}
+
+#[tauri::command]
+pub async fn code_diff(state: State<'_, AppState>, task: TaskId) -> Result<String, String> {
+    service::<CodeService>(&state)?.diff(&desktop_principal(&state)?, task)
+}
+
+/// Makes a project for a local repository, or returns the one that has it.
+#[tauri::command]
+pub fn code_add_repo(state: State<AppState>, path: String) -> Result<u64, String> {
+    let who = desktop_principal(&state)?;
+    let projects = service::<ProjectService>(&state)?;
+    let path = std::path::PathBuf::from(path.trim());
+    if !path.join(".git").exists() {
+        return Err(format!("{} is not a git repository", path.display()));
+    }
+    if let Some(p) = projects
+        .list(&who, false)
+        .into_iter()
+        .find(|p| ProjectContext::of(p).repo.as_deref() == Some(path.as_path()))
+    {
+        return Ok(p.id.0);
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Project".into());
+    let project = projects.create(&who, &name).map_err(|e| e.to_string())?;
+    projects
+        .add_source(&who, project.id, Source::Repo { path, remote: None })
+        .map_err(|e| e.to_string())?;
+    Ok(project.id.0)
+}
+
+#[tauri::command]
+pub fn code_start(
+    state: State<AppState>,
+    project: u64,
+    goal: String,
+    agent: Option<String>,
+) -> Result<TaskId, String> {
+    let who = desktop_principal(&state)?;
+    let project = service::<ProjectService>(&state)?
+        .get(&who, ProjectId(project))
+        .map_err(|e| e.to_string())?;
+    service::<CodeService>(&state)?.start(StartTask {
+        principal: who,
+        project,
+        goal,
+        backend: agent,
+        test_command: None,
+        resume: None,
+    })
+}
+
+/// A follow-up message. With another agent than the task's, that agent takes over.
+#[tauri::command]
+pub async fn code_send(
+    state: State<'_, AppState>,
+    task: TaskId,
+    text: String,
+    agent: Option<String>,
+) -> Result<(), String> {
+    let who = desktop_principal(&state)?;
+    let code = service::<CodeService>(&state)?;
+    match agent {
+        Some(a) => code.switch_agent(&who, task, &a, &text),
+        None => code.send(&who, task, &text),
+    }
+}
+
+#[tauri::command]
+pub fn code_answer(
+    state: State<AppState>,
+    task: TaskId,
+    request: String,
+    answer: PermissionAnswer,
+) -> Result<(), String> {
+    service::<CodeService>(&state)?.answer(&desktop_principal(&state)?, task, &request, answer)
+}
+
+#[tauri::command]
+pub fn code_cancel(state: State<AppState>, task: TaskId) -> Result<(), String> {
+    service::<CodeService>(&state)?.cancel(&desktop_principal(&state)?, task)
+}
+
+/// Commits the work on the task branch. Returns the branch name.
+#[tauri::command]
+pub async fn code_accept(state: State<'_, AppState>, task: TaskId) -> Result<String, String> {
+    service::<CodeService>(&state)?.accept(&desktop_principal(&state)?, task, None)
+}
+
+#[tauri::command]
+pub async fn code_reject(state: State<'_, AppState>, task: TaskId) -> Result<(), String> {
+    service::<CodeService>(&state)?.reject(&desktop_principal(&state)?, task)
+}
+
+#[tauri::command]
+pub async fn code_undo(state: State<'_, AppState>, task: TaskId) -> Result<(), String> {
+    service::<CodeService>(&state)?.undo(&desktop_principal(&state)?, task)
 }

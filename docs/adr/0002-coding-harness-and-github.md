@@ -1,4 +1,4 @@
-# ADR 0002: Coding harness and GitHub integration
+# ADR 0002: Coding harness, dev module and GitHub integration
 
 - Status: proposed
 - Date: 2026-11-29
@@ -96,6 +96,50 @@ Building blocks:
 5. **Guard rails** independent of the model: Clanky only pushes to branches it created (named per the repo's convention, e.g. `feat/...`), never force-pushes to branches it did not create, never pushes to `main`. Branch protection on `main` remains the final check.
 6. **Events**: headless service receives webhooks (signature-verified); desktop polls. Both feed the same `GitHubEvent` stream, so "CI failed on your PR" can wake the agent.
 
+## Dev module and the chat/IDE workspace
+
+### Positioning against Hermes Agent
+
+Hermes Agent (Nous Research, MIT, Python, Electron desktop app) is the closest reference: a self-improving personal agent with skills, memory, cron, a 20+ platform messaging gateway, six terminal backends and an ACP server for editors. It has no built-in IDE; coding happens through ACP in VS Code or Zed.
+
+What Clanky takes over: self-written and self-improving skills, scheduled tasks, git worktrees per parallel agent, checkpoints with rollback (shadow git), approvals with "once / this session / always / deny", and an ACP server so editors can use Clanky too.
+
+Where Clanky aims to be better:
+
+- **Development first**: a dedicated `dev` module with its own workspace in the app, not a general agent with coding bolted on.
+- **People and rights**: per-speaker permissions (ADR 0001) also govern coding agents. Hermes documents paths where ACP approvals are auto-approved and where a shared channel hands shell access to everyone in it.
+- **Native and light**: Rust core and Tauri instead of Python and Electron; native Windows sandbox through Codex.
+- **Best-of-breed agents**: Codex, Claude Code (`claude -p`) and goose as backends, instead of one built-in loop.
+- **GitHub built in**: App, PR flow and CI events (see below) instead of a generic tool.
+
+### The `dev` module
+
+A regular module (`id: "dev"`) on top of `clanky-agent`:
+
+- **Projects**: a registry of local repositories (path, remote, default backend, test and build commands, linked GitHub installation).
+- **Tasks**: `code_task` runs with a backend in a worktree; each task has a timeline (messages, tool calls, approvals), a diff, checkpoints and a final state (PR opened, discarded, merged).
+- **Tools**: `code_*`, `repo_*`, `git_*`, `github_*` from this ADR, registered in the `ToolRegistry`.
+- **ACP server** (later): exposes Clanky as an agent to Zed, VS Code and JetBrains, reusing the same task engine.
+
+### Chat/IDE workspace
+
+A second window (or a mode of the main window), separate from the avatar overlay. Proposed direction: **review-first**. The agent writes the code; the person steers, reviews and approves.
+
+```
+┌ projects / tasks ┬──────────── editor / diff ────────────┬── chat ──┐
+│ repo tree        │ CodeMirror 6, merge view per file      │ agent    │
+│ task list        │                                        │ timeline │
+│                  ├──────────── terminal ──────────────────┤ approvals│
+└──────────────────┴ xterm.js ↔ PTY in Rust (portable-pty) ┴──────────┘
+```
+
+- **Editor**: CodeMirror 6 (MIT, modular, small) with its merge view for diffs. Monaco (VS Code's editor) is the heavier alternative with more built-in IDE features.
+- **Diff review**: per-hunk accept/reject, comment back to the agent, then commit or open a PR.
+- **Terminal**: xterm.js in the frontend, PTY owned by Rust; agents' commands are shown live and the person can type too.
+- **Language intelligence** (later): LSP servers (rust-analyzer, typescript-language-server) run by the Rust side and bridged to the editor.
+- **Hand-off**: "open in my editor" for anything beyond quick edits, so the workspace never has to replace VS Code or Zed.
+- The frontend stays thin (ADR 0001 rule): it renders; files, PTYs, LSP and agents live in Rust.
+
 ## Plan
 
 1. `CodingBackend` trait, ACP client in `clanky-agent`, `code_task` with the Codex backend, worktree isolation, permission mapping. Tests with a mock ACP agent.
@@ -103,6 +147,8 @@ Building blocks:
 3. PR flow: coding task ends in a branch push and PR (confirmed), CI status polling, follow-up fix turn.
 4. Claude Code backend via `claude -p` (stream-json + permission-prompt tool), then goose; per-user backend preference.
 5. Headless service: webhooks, device-flow user tokens for linked users.
+6. `dev` module workspace: task list, diff review (CodeMirror 6 merge view), terminal (xterm.js + Rust PTY).
+7. Editor with file tree, checkpoints and rollback, ACP server for external editors, LSP bridge.
 
 ## Consequences
 

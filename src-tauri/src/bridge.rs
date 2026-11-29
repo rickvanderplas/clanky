@@ -289,6 +289,30 @@ pub struct CodeProject {
     pub id: String,
     pub name: String,
     pub repo: Option<String>,
+    /// The repository's `origin`, e.g. `github.com/owner/name`.
+    pub remote: Option<String>,
+    pub can_manage: bool,
+}
+
+/// `origin`'s url from the repository's git config, without reading anything else.
+fn origin_of(repo: &std::path::Path) -> Option<String> {
+    let config = std::fs::read_to_string(repo.join(".git").join("config")).ok()?;
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line == "[remote \"origin\"]";
+        } else if in_origin {
+            if let Some(url) = line.strip_prefix("url").map(str::trim) {
+                let url = url.trim_start_matches('=').trim();
+                let url = url
+                    .trim_start_matches("https://")
+                    .trim_start_matches("git@")
+                    .replacen(':', "/", if url.starts_with("git@") { 1 } else { 0 });
+                return Some(url.trim_end_matches(".git").to_string());
+            }
+        }
+    }
+    None
 }
 
 #[derive(Serialize)]
@@ -310,10 +334,17 @@ pub fn code_overview(state: State<AppState>) -> Result<CodeOverview, String> {
     let projects = service::<ProjectService>(&state)?
         .list(&who, false)
         .into_iter()
-        .map(|p| CodeProject {
-            id: p.id.0.to_string(),
-            repo: ProjectContext::of(&p).repo.map(|r| r.display().to_string()),
-            name: p.name,
+        .map(|p| {
+            let repo = ProjectContext::of(&p).repo;
+            CodeProject {
+                id: p.id.0.to_string(),
+                remote: repo.as_deref().and_then(origin_of),
+                repo: repo.map(|r| r.display().to_string()),
+                can_manage: p
+                    .role_of(&who)
+                    .is_some_and(clanky_agent::ProjectRole::can_manage),
+                name: p.name,
+            }
         })
         .collect();
     Ok(CodeOverview {
@@ -373,7 +404,7 @@ pub fn code_set_repo(state: State<AppState>, project: String, path: String) -> R
     let who = desktop_principal(&state)?;
     let projects = service::<ProjectService>(&state)?;
     let id = project_id(&project)?;
-    let path = std::path::PathBuf::from(path.trim());
+    let path = crate::projects::expand_home(path.trim());
     if !path.as_os_str().is_empty() && !path.join(".git").exists() {
         return Err(format!("{} is not a git repository", path.display()));
     }
@@ -387,12 +418,67 @@ pub fn code_set_repo(state: State<AppState>, project: String, path: String) -> R
             .remove_source(&who, id, index)
             .map_err(|e| e.to_string())?;
     }
+    // Tasks worked in the old repository: they stop, their logs stay readable.
+    if let Ok(code) = service::<CodeService>(&state) {
+        for task in code.list(&who).into_iter().filter(|t| t.project == id.0) {
+            let _ = code.cancel(&who, task.id);
+        }
+    }
     if !path.as_os_str().is_empty() {
         projects
             .add_source(&who, id, Source::Repo { path, remote: None })
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// The project's repository on this device.
+fn repo_of(state: &State<AppState>, project: &str) -> Result<std::path::PathBuf, String> {
+    let who = desktop_principal(state)?;
+    let p = service::<ProjectService>(state)?
+        .get(&who, project_id(project)?)
+        .map_err(|e| e.to_string())?;
+    ProjectContext::of(&p)
+        .repo
+        .ok_or_else(|| "this project has no repository".into())
+}
+
+/// Shows the repository folder in Finder or Explorer.
+#[tauri::command]
+pub fn code_open_folder(
+    app: AppHandle,
+    state: State<AppState>,
+    project: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = repo_of(&state, &project)?;
+    app.opener()
+        .open_path(path.display().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// Runs `git fetch` in the repository and says what came in.
+#[tauri::command]
+pub async fn code_fetch(state: State<'_, AppState>, project: String) -> Result<String, String> {
+    let path = repo_of(&state, &project)?;
+    let out = std::process::Command::new("git")
+        .args(["fetch", "--prune"])
+        .current_dir(&path)
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if !out.status.success() {
+        return Err(if text.is_empty() {
+            "git fetch failed".into()
+        } else {
+            text
+        });
+    }
+    Ok(if text.is_empty() {
+        "Already up to date.".into()
+    } else {
+        "Fetched from the remote.".into()
+    })
 }
 
 /// Renames a project from the workspace.

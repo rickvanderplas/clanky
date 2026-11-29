@@ -186,7 +186,7 @@ export interface TaskInfo {
 }
 
 export interface CodeOverview {
-  projects: { id: string; name: string; repo: string | null }[];
+  projects: { id: string; name: string; repo: string | null; remote: string | null; can_manage: boolean }[];
   tasks: TaskInfo[];
   agents: { id: string; name: string; available: boolean }[];
 }
@@ -245,7 +245,13 @@ export const api = {
   projects: () => invoke<ProjectSummary[]>("projects_list"),
   createProject: (name: string) => invoke<number>("project_create", { name }),
   project: (id: number) => invoke<ProjectView>("project_view", { id }),
-  updateProject: (id: number, change: { name?: string; instructions?: string; archived?: boolean }) =>
+  projectSettings: (id: number) => invoke<ProjectSettings>("project_settings", { id }),
+  /** Puts a source at `index`, replacing the one there or (undo) before it. */
+  putSource: (id: number, index: number, kind: SourceKind, path: string, replace: boolean) =>
+    invoke<void>("project_put_source", { id, index, kind, path, replace }),
+  /** `role` null removes the member. */
+  setMember: (id: number, user: string, role: "editor" | "viewer" | null) => invoke<void>("project_set_member", { id, user, role }),
+  updateProject: (id: number, change: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
     invoke<void>("project_update", { id, ...change }),
   /** Deletes a project with its memory, artifacts, threads and chat. */
   deleteProject: (id: number) => invoke<void>("project_delete", { id }),
@@ -274,6 +280,9 @@ export const api = {
   codeRenameProject: (project: string, name: string) => invoke<void>("code_rename_project", { project, name }),
   /** Deletes a project, cancelling its coding tasks; repositories on disk stay. */
   codeDeleteProject: (project: string) => invoke<void>("code_delete_project", { project }),
+  codeOpenFolder: (project: string) => invoke<void>("code_open_folder", { project }),
+  /** Runs git fetch; resolves to a short line on what happened. */
+  codeFetch: (project: string) => invoke<string>("code_fetch", { project }),
   codeStart: (project: string, goal: string, agent: string | null) =>
     invoke<number>("code_start", { project, goal, agent }),
   /** With `agent` set to another agent than the task's, that agent takes over. */
@@ -315,6 +324,29 @@ export interface ProjectView {
   working: number;
   queued: number;
   limit: number;
+}
+
+export type SourceKind = "local" | "repo" | "folder" | "file" | "web";
+
+export interface MemberView {
+  id: string;
+  name: string;
+  role: "owner" | "editor" | "viewer";
+  you: boolean;
+}
+
+export interface ProjectSettings {
+  id: number;
+  name: string;
+  description: string;
+  instructions: string;
+  archived: boolean;
+  can_write: boolean;
+  can_manage: boolean;
+  sources: { kind: string; name: string; path: string }[];
+  members: MemberView[];
+  candidates: MemberView[];
+  delete: { memories: number; artifacts: number; versions: number; threads: number; running: number };
 }
 
 export interface DecisionView {

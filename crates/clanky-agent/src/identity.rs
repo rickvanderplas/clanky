@@ -131,6 +131,13 @@ impl Directory {
             .insert(user.id.clone(), user);
     }
 
+    /// Everyone in the household, by display name.
+    pub fn users(&self) -> Vec<User> {
+        let mut users: Vec<User> = self.inner.read().unwrap().users.values().cloned().collect();
+        users.sort_by_key(|u| u.display_name.to_lowercase());
+        users
+    }
+
     pub fn user(&self, id: &UserId) -> Option<User> {
         self.inner.read().unwrap().users.get(id).cloned()
     }

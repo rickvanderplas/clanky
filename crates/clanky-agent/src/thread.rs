@@ -571,6 +571,33 @@ impl ThreadManager {
         Ok(decision)
     }
 
+    /// Stops every working or queued thread in a project, when it is archived.
+    pub fn stop_project(&self, project: ProjectId) {
+        {
+            let mut st = self.state.lock().unwrap();
+            for t in st.threads.iter_mut().filter(|t| {
+                t.project == project
+                    && matches!(t.state, ThreadState::Working | ThreadState::Queued)
+            }) {
+                t.state = ThreadState::Stopped;
+                t.updated = now();
+            }
+        }
+        self.schedule();
+    }
+
+    /// Threads working or queued in a project.
+    pub fn running(&self, project: ProjectId) -> usize {
+        let st = self.state.lock().unwrap();
+        st.threads
+            .iter()
+            .filter(|t| {
+                t.project == project
+                    && matches!(t.state, ThreadState::Working | ThreadState::Queued)
+            })
+            .count()
+    }
+
     /// Forgets a project's threads, decisions and chat, when the project is deleted.
     /// A step that is running finishes, but its result is dropped.
     pub fn remove_project(&self, project: ProjectId) {

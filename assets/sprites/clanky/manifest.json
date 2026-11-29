@@ -1,0 +1,80 @@
+{
+  "id": "clanky",
+  "frameWidth": 96,
+  "frameHeight": 96,
+  "fps": 60,
+  "animations": {
+    "idle": {
+      "src": "idle.png",
+      "frames": 180,
+      "columns": 12,
+      "loop": true
+    },
+    "thinking": {
+      "src": "thinking.png",
+      "frames": 180,
+      "columns": 12,
+      "loop": true
+    },
+    "reading": {
+      "src": "working.png",
+      "frames": 120,
+      "columns": 12,
+      "loop": true
+    },
+    "writing": {
+      "src": "working.png",
+      "frames": 120,
+      "columns": 12,
+      "loop": true
+    },
+    "running": {
+      "src": "working.png",
+      "frames": 120,
+      "columns": 12,
+      "loop": true
+    },
+    "subagents": {
+      "src": "working.png",
+      "frames": 120,
+      "columns": 12,
+      "loop": true
+    },
+    "compacting": {
+      "src": "working.png",
+      "frames": 120,
+      "columns": 12,
+      "loop": true
+    },
+    "needs_you": {
+      "src": "waiting.png",
+      "frames": 180,
+      "columns": 12,
+      "loop": true
+    },
+    "done": {
+      "src": "success.png",
+      "frames": 90,
+      "columns": 12,
+      "loop": false
+    },
+    "error": {
+      "src": "error.png",
+      "frames": 90,
+      "columns": 12,
+      "loop": false
+    },
+    "greeting": {
+      "src": "greeting.png",
+      "frames": 54,
+      "columns": 12,
+      "loop": false
+    },
+    "sleeping": {
+      "src": "sleeping.png",
+      "frames": 180,
+      "columns": 12,
+      "loop": true
+    }
+  }
+}

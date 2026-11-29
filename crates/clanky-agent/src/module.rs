@@ -19,7 +19,7 @@
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::artifact::{self, ArtifactService, ArtifactStore, InMemoryArtifacts};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
-use crate::identity::{Directory, Role, User, UserId};
+use crate::identity::{Directory, Principal, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
 use crate::project::ProjectId;
 use crate::project::{InMemoryProjects, ProjectService, ProjectStore};
@@ -38,7 +38,20 @@ use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+/// Settings that are the same on every device (ADR 0004). The local model server and
+/// the Claude Code path stay per device, because they point at this machine.
+const SHARED_SETTINGS: &[&str] = &[
+    "provider",
+    "anthropic_model",
+    "effort",
+    "claude_cli_model",
+    "owner_name",
+    "persona",
+    "threads_per_project",
+    "threads_total",
+];
 
 /// Channels that run on this machine; a message without a speaker there is the local user.
 pub const LOCAL_CHANNELS: &[&str] = &["desktop"];
@@ -208,6 +221,124 @@ impl ThreadRunner for ClankyRunner {
             .run_turn_as(&thread.started_by, turn, &mut |_| {})
             .map(|o| o.text)
             .map_err(|e| e.to_string())
+    }
+}
+
+/// One line in a project chat.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ProjectChatLine {
+    /// "you", "clanky" or "update" (a thread report).
+    pub author: &'static str,
+    pub text: String,
+    /// The thread an update is about.
+    pub thread: Option<u64>,
+}
+
+/// The project chat in the projects window: the person talks to Clanky as orchestrator.
+pub struct ProjectChat {
+    agent: RwLock<Option<Arc<Agent>>>,
+    threads: Arc<ThreadManager>,
+    lines: Mutex<HashMap<ProjectId, Vec<ProjectChatLine>>>,
+}
+
+impl ProjectChat {
+    pub fn new(threads: Arc<ThreadManager>) -> Self {
+        Self {
+            agent: RwLock::default(),
+            threads,
+            lines: Mutex::default(),
+        }
+    }
+
+    fn set_agent(&self, agent: Option<Arc<Agent>>) {
+        *self.agent.write().unwrap() = agent;
+    }
+
+    pub fn lines(&self, project: ProjectId) -> Vec<ProjectChatLine> {
+        self.lines
+            .lock()
+            .unwrap()
+            .get(&project)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn push(&self, project: ProjectId, line: ProjectChatLine) {
+        self.lines
+            .lock()
+            .unwrap()
+            .entry(project)
+            .or_default()
+            .push(line);
+    }
+
+    /// Records a thread update so the person sees it in the project chat.
+    pub fn report(&self, update: &crate::thread::ThreadUpdate) {
+        self.push(
+            update.project,
+            ProjectChatLine {
+                author: "update",
+                text: update.text.clone(),
+                thread: Some(update.thread.0),
+            },
+        );
+    }
+
+    /// Sends the person's message and returns Clanky's answer. Blocks for the whole turn.
+    pub fn send(&self, who: &Principal, project: ProjectId, text: &str) -> Result<String, String> {
+        let agent = self
+            .agent
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or("no model is connected yet")?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err("the message is empty".into());
+        }
+        self.push(
+            project,
+            ProjectChatLine {
+                author: "you",
+                text: text.to_string(),
+                thread: None,
+            },
+        );
+        let lines: Vec<String> = self
+            .threads
+            .take_updates(project)
+            .into_iter()
+            .map(|u| format!("- thread {}: {}", u.thread, u.text))
+            .collect();
+        let updates = (!lines.is_empty()).then(|| {
+            format!(
+                "Thread updates since the last message:\n{}",
+                lines.join("\n")
+            )
+        });
+        let conversation = format!("project-{project}");
+        let turn = Turn {
+            conversation_id: &conversation,
+            channel: "projects",
+            speaker: None,
+            text,
+            project: Some(project),
+            thread: None,
+            context: updates.as_deref(),
+        };
+        let reply = agent
+            .run_turn_as(who, turn, &mut |_| {})
+            .map(|o| o.text)
+            .map_err(|e| e.to_string())?;
+        self.push(
+            project,
+            ProjectChatLine {
+                author: "clanky",
+                text: reply.clone(),
+                thread: None,
+            },
+        );
+        Ok(reply)
     }
 }
 
@@ -468,6 +599,7 @@ impl Module for AgentModule {
     }
 
     fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
+        ctx.settings.share(SHARED_SETTINGS);
         let owner_name: String = ctx.settings.get("owner_name", "Owner".to_string());
         let directory = Arc::new(Directory::with_owner(
             User {
@@ -511,19 +643,24 @@ impl Module for AgentModule {
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
+        let project_chat = Arc::new(ProjectChat::new(threads.clone()));
         {
             // Tell the person when a thread finishes, fails or needs them.
-            let chat = chat.clone();
-            threads.on_update(move |u| chat.say(Reply::text(u.text.clone())));
+            let (chat, pc) = (chat.clone(), project_chat.clone());
+            threads.on_update(move |u| {
+                pc.report(u);
+                chat.say(Reply::text(u.text.clone()));
+            });
         }
         let settings = ctx.settings.clone();
-        let (tools, dir, mem, projs, thr, use_) = (
+        let (tools, dir, mem, projs, thr, use_, pc) = (
             self.tools.clone(),
             directory.clone(),
             memory.clone(),
             projects.clone(),
             threads.clone(),
             usage.clone(),
+            project_chat.clone(),
         );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
             Ok(provider) => {
@@ -544,6 +681,7 @@ impl Module for AgentModule {
                 };
                 // Threads run in the background and leave the avatar's status alone.
                 thr.set_runner("clanky", Arc::new(ClankyRunner::new(Arc::new(make()))));
+                pc.set_agent(Some(Arc::new(make())));
                 let agent = make().with_status(Arc::new(StatusAdapter(status.clone())));
                 chat.set_brain(Arc::new(
                     AgentBrain::new(Arc::new(agent))
@@ -551,7 +689,10 @@ impl Module for AgentModule {
                         .with_threads(thr.clone()),
                 ));
             }
-            Err(why) => chat.set_brain(Arc::new(SetupBrain(why))),
+            Err(why) => {
+                pc.set_agent(None);
+                chat.set_brain(Arc::new(SetupBrain(why)));
+            }
         };
         let connections =
             ConnectionsService::new(ctx.settings.clone(), self.secrets.clone(), install);
@@ -563,6 +704,7 @@ impl Module for AgentModule {
         ctx.provide(artifacts)?;
         ctx.provide(threads)?;
         ctx.provide(usage)?;
+        ctx.provide(project_chat)?;
         ctx.provide(Arc::new(memory))
     }
 

@@ -19,6 +19,7 @@ pub mod policy;
 pub mod project;
 pub mod provider;
 pub mod sqlite;
+pub mod sync;
 pub mod thread;
 pub mod tool;
 pub mod usage;
@@ -29,7 +30,7 @@ pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
 pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
 pub use memory::{InMemoryStore, Memory, MemoryStore, Origin, Scope, UserScope};
 pub use message::{Message, ToolCall};
-pub use module::AgentModule;
+pub use module::{AgentModule, ProjectChat, ProjectChatLine};
 pub use policy::{Decision, Policy};
 pub use project::{
     InMemoryProjects, Project, ProjectContext, ProjectError, ProjectId, ProjectRole,

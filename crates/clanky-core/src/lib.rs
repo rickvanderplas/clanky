@@ -21,4 +21,6 @@ pub use events::{EventBus, Subscription};
 pub use kernel::{Kernel, ModuleState, ModuleStatus};
 pub use module::{Context, Module, ModuleError};
 pub use services::Services;
-pub use settings::{FileStore, MemoryStore, Settings, SettingsStore};
+pub use settings::{
+    FileStore, MemoryStore, SettingScope, Settings, SettingsObserver, SettingsStore,
+};

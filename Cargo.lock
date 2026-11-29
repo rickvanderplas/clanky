@@ -552,6 +552,7 @@ name = "clanky-agent"
 version = "0.1.0"
 dependencies = [
  "clanky-core",
+ "getrandom 0.2.17",
  "keyring",
  "rusqlite",
  "serde",

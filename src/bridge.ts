@@ -81,7 +81,6 @@ export interface Preferences {
 
 export type ProviderChoice = "auto" | "claude-cli" | "anthropic" | "openai-compatible";
 
-/** Mirrors `clanky_agent::ConnectionsView`. The API key itself never reaches the UI. */
 export interface UsageTotals {
   calls: number;
   input_tokens: number;
@@ -133,6 +132,7 @@ export interface UsageReport {
   limits: UsageSummary["limits"];
 }
 
+/** Mirrors `clanky_agent::ConnectionsView`. The API key itself never reaches the UI. */
 export interface ConnectionsView {
   provider: ProviderChoice;
   /** Provider in use, if any. */
@@ -199,4 +199,95 @@ export const api = {
   refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
   usage: () => invoke<UsageSummary>("usage_summary"),
   usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
+
+  openProjects: () => invoke<void>("projects_open"),
+  projectsGlass: () => invoke<"native" | "solid">("projects_glass"),
+  projects: () => invoke<ProjectSummary[]>("projects_list"),
+  createProject: (name: string) => invoke<number>("project_create", { name }),
+  project: (id: number) => invoke<ProjectView>("project_view", { id }),
+  updateProject: (id: number, change: { name?: string; instructions?: string; archived?: boolean }) =>
+    invoke<void>("project_update", { id, ...change }),
+  addSource: (id: number, kind: "repo" | "folder" | "file", path: string) =>
+    invoke<void>("project_add_source", { id, kind, path }),
+  removeSource: (id: number, index: number) => invoke<void>("project_remove_source", { id, index }),
+  editMemory: (id: number, memory: number, text: string) => invoke<void>("project_memory_edit", { id, memory, text }),
+  deleteMemory: (id: number, memory: number) => invoke<void>("project_memory_delete", { id, memory }),
+  artifact: (id: number, version?: number) => invoke<ArtifactView>("artifact_view", { id, version }),
+  restoreArtifact: (id: number, version: number) => invoke<number>("artifact_restore", { id, version }),
+  setArtifactNetwork: (id: number, on: boolean) => invoke<void>("artifact_set_network", { id, on }),
+  thread: (id: number) => invoke<ThreadView>("thread_view", { id }),
+  stopThread: (id: number) => invoke<void>("thread_stop", { id }),
+  sendToThread: (id: number, text: string) => invoke<void>("thread_send", { id, text }),
+  answerDecision: (id: number, option: number) => invoke<void>("decision_answer", { id, option }),
+  projectChat: (id: number) => invoke<ProjectChatLine[]>("project_chat_lines", { id }),
+  sendProjectChat: (id: number, text: string) => invoke<string>("project_chat_send", { id, text }),
 };
+
+// --- projects (ADR 0003) ---
+
+export interface ProjectSummary {
+  id: number;
+  name: string;
+  archived: boolean;
+  meta: string;
+}
+
+export type ThreadState = "queued" | "working" | "blocked" | "review_ready" | "done" | "failed" | "stopped";
+
+export interface ProjectView {
+  id: number;
+  name: string;
+  instructions: string;
+  archived: boolean;
+  members: string;
+  can_write: boolean;
+  can_manage: boolean;
+  sources: { kind: string; name: string; path: string }[];
+  memory: { id: number; text: string; origin: "clanky" | "coding_run" | "person"; created: number }[];
+  artifacts: { id: number; title: string; kind: string; versions: number }[];
+  threads: { id: number; title: string; state: ThreadState; runner: string; updated: number }[];
+  decisions: DecisionView[];
+  working: number;
+  queued: number;
+  limit: number;
+}
+
+export interface DecisionView {
+  id: number;
+  thread: number;
+  thread_title: string;
+  question: string;
+  /** [label, consequence] */
+  options: [string, string][];
+  recommended: number;
+  reason: string;
+}
+
+export interface ArtifactView {
+  id: number;
+  title: string;
+  kind: string;
+  render: "html" | "markdown" | "svg" | "mermaid" | "code";
+  extension: string;
+  version: number;
+  versions: number;
+  network: boolean;
+  can_write: boolean;
+  can_manage: boolean;
+  content: string;
+}
+
+export interface ThreadView {
+  id: number;
+  title: string;
+  state: ThreadState;
+  runner: string;
+  updated: number;
+  history: { who: string; text: string }[];
+}
+
+export interface ProjectChatLine {
+  author: "you" | "clanky" | "update";
+  text: string;
+  thread: number | null;
+}

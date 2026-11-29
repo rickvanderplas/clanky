@@ -105,7 +105,6 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .register_uri_scheme_protocol("artifact", |ctx, request| {
             projects::artifact_protocol(ctx.app_handle(), &request)

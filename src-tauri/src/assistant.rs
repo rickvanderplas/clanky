@@ -1,18 +1,21 @@
-//! The assistant tools in the shell: confirmations as a native dialog, notifications
+//! The assistant tools in the shell: confirmations as a native dialog (rfd; the Tauri
+//! dialog plugin still pins an older GTK than Tauri itself), notifications
 //! through the OS, and the commands of Settings → Tools.
 
 use crate::AppState;
 use clanky_agent::confirm::describe;
 use clanky_agent::{Confirmations, Confirmer, Principal, ToolCall, ToolSpec};
 use clanky_tools::{Notifier, ToolsService, ToolsUpdate, ToolsView};
+use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 
 /// Asks with a native dialog. Turns run on background threads, so blocking is fine; on the
 /// main thread it would freeze the app, so a call from there is declined.
-struct DialogConfirmer(AppHandle);
+struct DialogConfirmer;
+
+const ALLOW: &str = "Allow";
 
 impl Confirmer for DialogConfirmer {
     fn confirm(&self, _: &Principal, tool: &ToolSpec, call: &ToolCall) -> bool {
@@ -20,16 +23,14 @@ impl Confirmer for DialogConfirmer {
             eprintln!("[clanky] declined {} on the main thread", tool.name);
             return false;
         }
-        self.0
-            .dialog()
-            .message(describe(tool, call))
-            .title("Clanky asks first")
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "Allow".into(),
-                "Don't".into(),
-            ))
-            .blocking_show()
+        let answer = MessageDialog::new()
+            .set_title("Clanky asks first")
+            .set_description(describe(tool, call))
+            .set_level(MessageLevel::Warning)
+            .set_buttons(MessageButtons::OkCancelCustom(ALLOW.into(), "Don't".into()))
+            .show();
+        matches!(answer, MessageDialogResult::Ok | MessageDialogResult::Yes)
+            || answer == MessageDialogResult::Custom(ALLOW.into())
     }
 }
 
@@ -50,7 +51,7 @@ impl Notifier for OsNotifier {
 /// Connects the core's confirmations and notifications to this app.
 pub fn install(app: &AppHandle, kernel: &clanky_core::Kernel) {
     if let Some(c) = kernel.services().get::<Confirmations>() {
-        c.set(Some(Arc::new(DialogConfirmer(app.clone()))));
+        c.set(Some(Arc::new(DialogConfirmer)));
     }
     if let Some(t) = kernel.services().get::<ToolsService>() {
         t.set_notifier(Some(Arc::new(OsNotifier(app.clone()))));
@@ -91,15 +92,14 @@ pub async fn tools_set_search_key(
 
 /// Lets the person pick a folder and adds it to the allowed folders.
 #[tauri::command]
-pub async fn tools_add_folder(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<ToolsView, String> {
+pub async fn tools_add_folder(state: State<'_, AppState>) -> Result<ToolsView, String> {
     let service = tools(&state)?;
-    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+    let Some(path) = FileDialog::new()
+        .set_title("Folder Clanky may use")
+        .pick_folder()
+    else {
         return Ok(service.view());
     };
-    let path = picked.into_path().map_err(|e| e.to_string())?;
     let mut roots = service.view().file_roots;
     roots.push(path.display().to_string());
     service.update(ToolsUpdate {

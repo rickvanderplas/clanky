@@ -7,7 +7,7 @@
 
 Clanky should become an AI agent harness: an agent loop that can call tools (the modules), remember things and act on the user's behalf. More than one person will talk to Clanky. Behaviour, memory, permissions and context must depend on **who** is speaking. No AI model or service has been chosen yet, so the design must be provider-agnostic. The core must stay UI-free so it can also back the iOS app later.
 
-The chat pop-up (separate work) adds an AI trait in `clanky-core`. The harness implements that trait; it does not touch UI code.
+The chat pop-up adds the `Brain` trait in `clanky-core` (`chat.rs`). The harness implements `Brain` and installs itself with `ChatService::set_brain` from its module setup (depends on `chat`). `Inbound` already carries `conversation_id`, `channel` and `speaker` (`None` = local owner), which feed the identity resolver below. `reply()` runs on its own thread, so the harness blocks on its async runtime there. The harness keeps its own per-user history; the `history` passed by the chat UI is only a fallback.
 
 ## Decision overview
 

@@ -144,6 +144,7 @@ pub fn run() {
             bridge::connections_claude_login,
             bridge::connections_refresh,
             bridge::usage_summary,
+            bridge::usage_report,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

@@ -30,9 +30,9 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::sqlite::SqliteStore;
-use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner};
+use crate::thread::{self, Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner};
 use crate::tool::ToolRegistry;
-use crate::usage::{InMemoryUsage, UsageService, UsageStore};
+use crate::usage::{InMemoryUsage, UsageNames, UsageService, UsageStore};
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
@@ -373,6 +373,31 @@ type Stores = (
     Arc<dyn UsageStore>,
 );
 
+/// Project and thread names for the usage breakdown.
+struct Names {
+    projects: Arc<dyn ProjectStore>,
+    threads: Arc<ThreadManager>,
+}
+
+impl UsageNames for Names {
+    fn project(&self, id: ProjectId) -> Option<String> {
+        self.projects.get(id).map(|p| p.name)
+    }
+
+    fn thread(&self, id: ThreadId) -> Option<(String, String)> {
+        let t = self.threads.get(id)?;
+        let agent = match t.runner {
+            Runner::Clanky => "Clanky".to_string(),
+            Runner::Coding { backend } => match backend.as_str() {
+                "claude" | "claude-code" => "Claude Code".to_string(),
+                "codex" => "Codex".to_string(),
+                other => other.to_string(),
+            },
+        };
+        Some((t.title, agent))
+    }
+}
+
 pub struct AgentModule {
     tools: Arc<ToolRegistry>,
     secrets: Arc<dyn SecretStore>,
@@ -455,6 +480,7 @@ impl Module for AgentModule {
         ));
         let (memory, project_store, artifact_store, usage_store) = self.stores();
         let usage = Arc::new(UsageService::new(usage_store));
+        let project_names = project_store.clone();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
@@ -478,6 +504,10 @@ impl Module for AgentModule {
         for tool in thread::tools(threads.clone()) {
             self.tools.register(ctx.id, tool)?;
         }
+        usage.set_names(Arc::new(Names {
+            projects: project_names,
+            threads: threads.clone(),
+        }));
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;

@@ -39,4 +39,4 @@ pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 pub use sqlite::SqliteStore;
 pub use thread::{Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadState};
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};
-pub use usage::{PlanLimits, Usage, UsageRecord, UsageService, UsageSummary};
+pub use usage::{PlanLimits, Usage, UsageRecord, UsageReport, UsageService, UsageSummary};

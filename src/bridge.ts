@@ -115,6 +115,24 @@ export interface UsageSummary {
   limits: { provider: string; windows: LimitWindow[]; updated: number } | null;
 }
 
+export interface UsageRow {
+  label: string;
+  detail: string;
+  provider: string | null;
+  totals: UsageTotals;
+}
+
+export interface UsageReport {
+  days: number;
+  totals: UsageTotals;
+  /** Oldest first; `start` is local midnight in unix seconds. */
+  daily: { start: number; totals: UsageTotals }[];
+  by_model: UsageRow[];
+  by_project: UsageRow[];
+  by_thread: UsageRow[];
+  limits: UsageSummary["limits"];
+}
+
 export interface ConnectionsView {
   provider: ProviderChoice;
   /** Provider in use, if any. */
@@ -180,4 +198,5 @@ export const api = {
   claudeLogin: () => invoke<void>("connections_claude_login"),
   refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
   usage: () => invoke<UsageSummary>("usage_summary"),
+  usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
 };

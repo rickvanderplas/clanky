@@ -514,7 +514,8 @@ impl ThreadManager {
         }
     }
 
-    fn get(&self, id: ThreadId) -> Option<Thread> {
+    /// A thread by id, without access checks; for names in owner-only views.
+    pub fn get(&self, id: ThreadId) -> Option<Thread> {
         let st = self.state.lock().unwrap();
         st.threads.iter().find(|t| t.id == id).cloned()
     }

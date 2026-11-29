@@ -163,10 +163,63 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// Totals of one day, for the cost-per-day chart.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Day {
+    /// Unix seconds of local midnight.
+    pub start: u64,
+    pub totals: Totals,
+}
+
+/// One row of a breakdown table.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Row {
+    /// Provider, model, project or thread name.
+    pub label: String,
+    /// A second line, e.g. the model, or the agent a thread ran on.
+    pub detail: String,
+    /// Provider of the row when it has one, so the UI can tell API-equivalent and local rows apart.
+    pub provider: Option<String>,
+    pub totals: Totals,
+}
+
+/// The settings window's usage page for one period.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct UsageReport {
+    pub days: u32,
+    pub totals: Totals,
+    /// One entry per day, oldest first.
+    pub daily: Vec<Day>,
+    pub by_model: Vec<Row>,
+    pub by_project: Vec<Row>,
+    pub by_thread: Vec<Row>,
+    pub limits: Option<PlanLimits>,
+}
+
+/// Label, detail and provider of a breakdown row.
+type RowKey = (String, String, Option<String>);
+
+/// Names for the breakdown tables: a project's name, a thread's title and its agent.
+pub trait UsageNames: Send + Sync {
+    fn project(&self, id: ProjectId) -> Option<String>;
+    fn thread(&self, id: ThreadId) -> Option<(String, String)>;
+}
+
+/// How the UI names a provider.
+pub fn provider_name(id: &str) -> &str {
+    match id {
+        "claude-cli" => "Claude Code",
+        "anthropic" => "Claude API",
+        "openai-compatible" => "Local model",
+        other => other,
+    }
+}
+
 /// Records usage and sums it.
 pub struct UsageService {
     store: std::sync::Arc<dyn UsageStore>,
     limits: Mutex<Option<PlanLimits>>,
+    names: Mutex<Option<std::sync::Arc<dyn UsageNames>>>,
 }
 
 impl UsageService {
@@ -175,7 +228,12 @@ impl UsageService {
         Self {
             store,
             limits: Mutex::new(limits),
+            names: Mutex::new(None),
         }
+    }
+
+    pub fn set_names(&self, names: std::sync::Arc<dyn UsageNames>) {
+        *self.names.lock().unwrap() = Some(names);
     }
 
     pub fn record(&self, record: UsageRecord) {
@@ -218,6 +276,94 @@ impl UsageService {
             today: period(at - at % DAY),
             week: period(at.saturating_sub(7 * DAY)),
             month: period(at.saturating_sub(30 * DAY)),
+            limits: self.limits(),
+        }
+    }
+}
+
+impl UsageService {
+    /// The last `days` days (1 = today), with days starting at local midnight:
+    /// `utc_offset` is the local offset from UTC in seconds.
+    pub fn report(&self, days: u32, at: u64, utc_offset: i64) -> UsageReport {
+        const DAY: i64 = 86_400;
+        let days = days.clamp(1, 366);
+        let local = at as i64 + utc_offset;
+        let today = local - local.rem_euclid(DAY) - utc_offset;
+        let first = today - (days as i64 - 1) * DAY;
+        let rows = self.store.records(&UsageFilter {
+            since: first.max(0) as u64,
+            ..UsageFilter::default()
+        });
+        let mut daily: Vec<Day> = (0..days as i64)
+            .map(|i| Day {
+                start: (first + i * DAY).max(0) as u64,
+                totals: Totals::default(),
+            })
+            .collect();
+        for r in &rows {
+            let i = ((r.at as i64 - first) / DAY) as usize;
+            if let Some(d) = daily.get_mut(i) {
+                d.totals.add(r);
+            }
+        }
+        let names = self.names.lock().unwrap().clone();
+        let group = |key: &dyn Fn(&UsageRecord) -> RowKey| {
+            let mut map: BTreeMap<RowKey, Totals> = BTreeMap::new();
+            for r in &rows {
+                map.entry(key(r)).or_default().add(r);
+            }
+            let mut out: Vec<Row> = map
+                .into_iter()
+                .map(|((label, detail, provider), totals)| Row {
+                    label,
+                    detail,
+                    provider,
+                    totals,
+                })
+                .collect();
+            out.sort_by(|a, b| {
+                b.totals
+                    .cost_usd
+                    .total_cmp(&a.totals.cost_usd)
+                    .then(b.totals.calls.cmp(&a.totals.calls))
+            });
+            out
+        };
+        let by_model = group(&|r| {
+            (
+                provider_name(&r.provider).to_string(),
+                r.usage.model.clone().unwrap_or_default(),
+                Some(r.provider.clone()),
+            )
+        });
+        let by_project = group(&|r| match r.project {
+            Some(p) => (
+                names
+                    .as_ref()
+                    .and_then(|n| n.project(p))
+                    .unwrap_or_else(|| format!("Project {}", p.0)),
+                String::new(),
+                None,
+            ),
+            None => ("No project".into(), "Everyday chat".into(), None),
+        });
+        let by_thread = group(&|r| match r.thread {
+            Some(t) => {
+                let (title, agent) = names
+                    .as_ref()
+                    .and_then(|n| n.thread(t))
+                    .unwrap_or_else(|| (format!("Thread {}", t.0), String::new()));
+                (title, agent, None)
+            }
+            None => ("No thread".into(), "Chat with Clanky".into(), None),
+        });
+        UsageReport {
+            days,
+            totals: Totals::of(&rows),
+            daily,
+            by_model,
+            by_project,
+            by_thread,
             limits: self.limits(),
         }
     }
@@ -303,6 +449,51 @@ mod tests {
         assert_eq!(s.month.total.input_tokens, 35);
         assert_eq!(s.month.by_provider["openai-compatible"].cost_usd, 0.0);
         assert_eq!(svc.summary(None, now).today.total.calls, 2);
+    }
+
+    #[test]
+    fn reports_days_and_breakdowns() {
+        struct Names;
+        impl UsageNames for Names {
+            fn project(&self, _: ProjectId) -> Option<String> {
+                Some("Clanky".into())
+            }
+            fn thread(&self, _: ThreadId) -> Option<(String, String)> {
+                Some(("Tray icon".into(), "Codex".into()))
+            }
+        }
+        let svc = UsageService::new(Arc::new(InMemoryUsage::default()));
+        svc.set_names(Arc::new(Names));
+        // 10:00 UTC on day 100; local time is UTC+1.
+        let now = 100 * 86_400 + 10 * 3_600;
+        let mut a = rec(now - 60, "claude-cli", "owner", 10, Some(0.5));
+        a.project = Some(ProjectId(1));
+        a.thread = Some(ThreadId(7));
+        svc.record(a);
+        // 23:30 UTC the day before is 00:30 local today.
+        svc.record(rec(
+            100 * 86_400 - 1_800,
+            "anthropic",
+            "owner",
+            20,
+            Some(1.0),
+        ));
+        svc.record(rec(now - 3 * 86_400, "anthropic", "owner", 5, Some(2.0)));
+
+        let today = svc.report(1, now, 3_600);
+        assert_eq!(today.daily.len(), 1);
+        assert_eq!(today.totals.calls, 2);
+        let week = svc.report(7, now, 3_600);
+        assert_eq!(week.daily.len(), 7);
+        assert_eq!(week.daily[6].totals.calls, 2);
+        assert_eq!(week.daily[3].totals.cost_usd, 2.0);
+        assert_eq!(week.by_model[0].label, "Claude API");
+        assert_eq!(week.by_project.len(), 2);
+        assert!(week.by_project.iter().any(|r| r.label == "Clanky"));
+        assert!(week
+            .by_thread
+            .iter()
+            .any(|r| r.label == "Tray icon" && r.detail == "Codex"));
     }
 
     #[test]

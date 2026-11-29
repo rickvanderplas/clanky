@@ -5,15 +5,16 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
-import { api, type AppInfo, type ConnectionsView, type ModuleStatus, type Preferences, type ProviderChoice, type Status } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
-type SectionId = "general" | "look" | "chat" | "connections" | "modules" | "about";
+type SectionId = "general" | "look" | "chat" | "connections" | "usage" | "modules" | "about";
 
 const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
   { id: "general", label: "General", subtitle: "How Clanky starts and behaves on your desktop." },
   { id: "look", label: "Appearance", subtitle: "How big Clanky is and how smoothly he moves." },
   { id: "chat", label: "Chat", subtitle: "When and how Clanky talks to you." },
   { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with." },
+  { id: "usage", label: "Usage", subtitle: "What Clanky and its agents used, and how close you are to your Claude Code limits." },
   { id: "modules", label: "Modules", subtitle: "The skills Clanky has. More arrive as modules." },
   { id: "about", label: "About", subtitle: "Version and licence." },
 ];
@@ -101,6 +102,85 @@ function button(text: string, onClick: () => void, quiet = false): HTMLButtonEle
   const b = el("button", { type: "button", class: quiet ? "btn quiet" : "btn" }, text);
   b.addEventListener("click", onClick);
   return b;
+}
+
+// --- Usage ---
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** Check, warning or stop icon, drawn in the current text colour. */
+function statusIcon(kind: "ok" | "warn" | "bad"): SVGSVGElement {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("stroke-width", kind === "ok" ? "2.6" : "2.2");
+  svg.setAttribute("aria-hidden", "true");
+  const paths = kind === "ok" ? ["M5 12.5l4.5 4.5L19 7.5"] : kind === "warn" ? ["M12 3l10 18H2z", "M12 10v5M12 18h.01"] : ["M5.6 5.6l12.8 12.8"];
+  if (kind === "bad") {
+    const c = document.createElementNS(SVG, "circle");
+    c.setAttribute("cx", "12");
+    c.setAttribute("cy", "12");
+    c.setAttribute("r", "9");
+    svg.append(c);
+  }
+  for (const d of paths) {
+    const p = document.createElementNS(SVG, "path");
+    p.setAttribute("d", d);
+    svg.append(p);
+  }
+  return svg;
+}
+
+const WINDOW_NAME: Record<string, string> = { five_hour: "5-hour window", seven_day: "This week" };
+
+/** Allowed below 80%, close to the limit from 80%, reached at 100% or when Claude Code says so. */
+function limitLevel(w: LimitWindow): "ok" | "warn" | "bad" {
+  const pct = (w.utilization ?? 0) * 100;
+  if (w.status === "rejected" || pct >= 100) return "bad";
+  if (w.status === "allowed_warning" || pct >= 80) return "warn";
+  return "ok";
+}
+
+function resetText(unix: number | null): string {
+  if (!unix) return "";
+  const d = new Date(unix * 1000);
+  const time = d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return `at ${time}`;
+  return `on ${d.toLocaleDateString("en-GB", { weekday: "long" })} at ${time}`;
+}
+
+const usd = (n: number) => `$${n.toFixed(2)}`;
+
+function compact(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
+
+function duration(ms: number): string {
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `${mins} m`;
+  return `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, "0")} m`;
+}
+
+/** Cost, or "No cost" for local models, which only count tokens. */
+function costOf(t: UsageTotals, provider: string | null): string {
+  if (provider === "openai-compatible") return "No cost";
+  return usd(t.cost_usd);
+}
+
+function modelDetail(r: UsageRow): string {
+  const model = r.detail.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
+  const nice = model ? model.charAt(0).toUpperCase() + model.slice(1) : "";
+  if (r.provider === "claude-cli") return nice ? `${nice}, API equivalent` : "API equivalent";
+  if (r.provider === "openai-compatible") return r.detail ? `${r.detail} on this device` : "On this device";
+  return nice;
 }
 
 async function boot() {
@@ -226,6 +306,184 @@ async function boot() {
         ),
       ),
     ];
+  }
+
+  let usageDays = 7;
+  let usageGroup: "model" | "project" | "thread" = "model";
+  let usageReport: UsageReport | null = null;
+
+  const loadUsage = async () => {
+    usageReport = await api.usageReport(usageDays);
+    if (section === "usage") void render();
+  };
+
+  function usage(u: UsageReport): HTMLElement[] {
+    const sections: HTMLElement[] = [];
+
+    // Plan limits, only once Claude Code has reported them.
+    const windows = (u.limits?.windows ?? []).filter((w) => WINDOW_NAME[w.kind]);
+    if (windows.length) {
+      const limits = el("section", { class: "usage-section" });
+      limits.setAttribute("aria-labelledby", "h-limits");
+      limits.append(
+        el("div", { class: "usage-head" }, el("h2", { id: "h-limits" }, "Claude Code plan limits"), el("span", { class: "row-desc" }, "From the Claude Code CLI, updated after every run.")),
+      );
+      for (const w of windows) {
+        const pct = Math.round((w.utilization ?? 0) * 100);
+        const level = limitLevel(w);
+        const name = WINDOW_NAME[w.kind];
+        const meter = el("div", { class: "meter" }, el("div", { class: `meter-fill ${level}` }));
+        (meter.firstChild as HTMLElement).style.width = `${Math.min(pct, 100)}%`;
+        meter.setAttribute("role", "meter");
+        meter.setAttribute("aria-valuemin", "0");
+        meter.setAttribute("aria-valuemax", "100");
+        meter.setAttribute("aria-valuenow", String(pct));
+        meter.setAttribute("aria-label", name);
+        const reset = resetText(w.resets_at);
+        const note =
+          level === "bad"
+            ? `Claude Code runs wait until ${reset.replace(/^(at|on) /, "")}.`
+            : reset
+              ? `Resets ${reset}.`
+              : "";
+        limits.append(
+          el(
+            "div",
+            { class: "limit" },
+            el(
+              "div",
+              { class: "limit-line" },
+              el("span", { class: "row-title" }, name),
+              el("span", { class: "num" }, `${pct}% used`),
+              el("span", { class: "spacer" }),
+              el("span", { class: `limit-status ${level}` }, statusIcon(level), level === "ok" ? "Allowed" : level === "warn" ? "Close to the limit" : "Limit reached"),
+            ),
+            meter,
+            el("span", { class: "row-desc" }, note),
+          ),
+        );
+      }
+      sections.push(limits);
+    }
+
+    // Totals and cost per day.
+    const t = u.totals;
+    const totals = el("section", { class: "usage-section" });
+    totals.setAttribute("aria-labelledby", "h-totals");
+    totals.append(
+      el(
+        "div",
+        { class: "usage-head" },
+        el("h2", { id: "h-totals" }, "Totals"),
+        el("span", { class: "spacer" }),
+        segmented("Period", [[1, "Today"], [7, "7 days"], [30, "30 days"]], usageDays, (d) => {
+          usageDays = d;
+          void loadUsage();
+        }),
+      ),
+      el(
+        "dl",
+        { class: "stats" },
+        ...([
+          ["Cost", usd(t.cost_usd)],
+          ["Tokens in / out", `${compact(t.input_tokens)} / ${compact(t.output_tokens)}`],
+          ["Runs", String(t.calls)],
+          ["Agent time", duration(t.duration_ms)],
+        ] as const).map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", { class: "num" }, v))),
+      ),
+      el("p", { class: "row-desc" }, "Claude Code cost is what the same work would cost on the API. You pay for it through your subscription. Local models only count tokens."),
+    );
+    if (u.days > 1) totals.append(chart(u));
+    sections.push(totals);
+
+    // Breakdown.
+    const rows = usageGroup === "model" ? u.by_model : usageGroup === "project" ? u.by_project : u.by_thread;
+    const head = usageGroup === "model" ? "Model" : usageGroup === "project" ? "Project" : "Thread";
+    const table = el("table", { class: "tbl" });
+    table.append(
+      el("thead", {}, el("tr", {}, ...[head, "Runs", "Tokens in", "Tokens out", "Cache read", "Cost"].map((h) => {
+        const th = el("th", {}, h);
+        th.scope = "col";
+        return th;
+      }))),
+      el(
+        "tbody",
+        {},
+        ...(rows.length
+          ? rows.map((r) =>
+              el(
+                "tr",
+                {},
+                el("td", {}, el("span", { class: "cell-name" }, el("span", {}, r.label), el("span", { class: "row-desc small" }, usageGroup === "model" ? modelDetail(r) : r.detail))),
+                el("td", {}, String(r.totals.calls)),
+                el("td", {}, compact(r.totals.input_tokens)),
+                el("td", {}, compact(r.totals.output_tokens)),
+                el("td", {}, compact(r.totals.cache_read_tokens)),
+                el("td", {}, costOf(r.totals, usageGroup === "model" ? r.provider : null)),
+              ),
+            )
+          : [el("tr", {}, Object.assign(el("td", { class: "row-desc" }, "Nothing yet in this period."), { colSpan: 6 }))]),
+      ),
+    );
+    const breakdown = el("section", { class: "usage-section" });
+    breakdown.setAttribute("aria-labelledby", "h-break");
+    breakdown.append(
+      el(
+        "div",
+        { class: "usage-head" },
+        el("h2", { id: "h-break" }, "Breakdown"),
+        el("span", { class: "spacer" }),
+        segmented<typeof usageGroup>("Group by", [["model", "Model"], ["project", "Project"], ["thread", "Thread"]], usageGroup, (g) => {
+          usageGroup = g;
+          void render();
+        }),
+      ),
+      el("div", { class: "tbl-wrap" }, table),
+    );
+    sections.push(breakdown);
+    return sections;
+  }
+
+  /** Cost per day as bars; hover or focus a bar for its numbers. */
+  function chart(u: UsageReport): HTMLElement {
+    const max = Math.max(1, ...u.daily.map((d) => d.totals.cost_usd));
+    const top = Math.ceil(max);
+    const day = (start: number) => new Date(start * 1000).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    const tip = el("div", { class: "tip" });
+    tip.setAttribute("role", "status");
+    tip.hidden = true;
+    const bars = el("div", { class: "bars" });
+    u.daily.forEach((d, i) => {
+      const text = `${usd(d.totals.cost_usd)}, ${compact(d.totals.input_tokens + d.totals.output_tokens)} tokens, ${d.totals.calls} runs`;
+      const fill = el("span", { class: "bar-fill" });
+      fill.style.height = `${Math.max(2, (d.totals.cost_usd / top) * 100)}%`;
+      const bar = el("button", { type: "button", class: "bar" }, fill);
+      bar.setAttribute("aria-label", `${day(d.start)}: ${text}`);
+      const show = () => {
+        tip.replaceChildren(el("strong", {}, day(d.start)), el("br"), el("span", { class: "num" }, text));
+        tip.style.left = `${((i + 0.5) / u.daily.length) * 100}%`;
+        tip.hidden = false;
+      };
+      const hide = () => (tip.hidden = true);
+      bar.addEventListener("mouseenter", show);
+      bar.addEventListener("focus", show);
+      bar.addEventListener("mouseleave", hide);
+      bar.addEventListener("blur", hide);
+      bars.append(bar);
+    });
+    const half = top / 2;
+    return el(
+      "figure",
+      { class: "chart" },
+      el("figcaption", { class: "row-title" }, "Cost per day, in USD"),
+      el(
+        "div",
+        { class: "chart-grid" },
+        Object.assign(el("div", { class: "axis num" }, el("span", {}, `$${top}`), el("span", {}, `$${Number.isInteger(half) ? half : half.toFixed(1)}`), el("span", {}, "0")), { ariaHidden: "true" }),
+        el("div", { class: "plot" }, el("div", { class: "grid-line top" }), el("div", { class: "grid-line mid" }), bars, tip),
+      ),
+      Object.assign(el("div", { class: "chart-x" }, el("span", {}), el("span", { class: "chart-x-labels" }, el("span", {}, day(u.daily[0].start)), el("span", {}, "Today"))), { ariaHidden: "true" }),
+    );
   }
 
   let conn: ConnectionsView | null = null;
@@ -359,6 +617,7 @@ async function boot() {
         if (s.id === section) b.setAttribute("aria-current", "page");
         b.addEventListener("click", () => {
           section = s.id;
+          if (s.id === "usage") usageReport = null;
           void render();
         });
         return b;
@@ -372,6 +631,7 @@ async function boot() {
       : section === "look" ? look()
       : section === "chat" ? chat()
       : section === "connections" ? connections(conn ?? (conn = await api.connections()))
+      : section === "usage" ? usage(usageReport ?? (usageReport = await api.usageReport(usageDays)))
       : section === "modules" ? modules(await api.modules())
       : about();
     content.replaceChildren(...body);

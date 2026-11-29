@@ -1,0 +1,10 @@
+[package]
+name = "clanky-core"
+description = "UI-independent core of Clanky: module kernel, events, services, settings, status and sprites."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

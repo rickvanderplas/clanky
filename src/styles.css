@@ -1,0 +1,20 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f4f1ea;
+  --fg: #1d1b18;
+  --muted: #6b655c;
+  --accent: #b5652b;
+  font-family: system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1a1816; --fg: #ece7df; --muted: #9a938a; }
+}
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+#app { display: grid; grid-template-rows: auto 1fr; gap: 12px; padding: 16px; box-sizing: border-box; min-height: 100%; }
+[data-slot="stage"] { display: grid; place-items: center; min-height: 120px; }
+[data-slot="panel"] { display: flex; flex-direction: column; gap: 12px; }
+.clanky-sprite { image-rendering: pixelated; width: 96px; height: 96px; }
+.clanky-label { font-size: 13px; color: var(--muted); text-align: center; min-height: 1.2em; }
+.devtools { display: flex; flex-wrap: wrap; gap: 6px; }
+.devtools button { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--muted); background: transparent; color: var(--fg); cursor: pointer; }
+.devtools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }

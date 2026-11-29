@@ -1,21 +1,21 @@
-# Clanky-sprites
+# Clanky sprites
 
-96 × 96 per frame, 60 fps, raster van 12 kolommen. Formaat: zie `docs/SPRITES-MANIFEST.md`.
+96 × 96 per frame, 60 fps, grid of 12 columns. Format: see `docs/SPRITES-MANIFEST.md`.
 
-| Bestand | Frames | Duur | Gekoppeld aan status |
+| File | Frames | Duration | Linked to status |
 |---|---|---|---|
 | `idle.png` | 180 | 3 s, loop | idle |
 | `thinking.png` | 180 | 3 s, loop | thinking |
 | `working.png` | 120 | 2 s, loop | reading, writing, running, subagents, compacting |
 | `waiting.png` | 180 | 3 s, loop | needs_you |
-| `success.png` | 90 | 1,5 s, eenmalig | done |
-| `error.png` | 90 | 1,5 s, eenmalig | error |
-| `greeting.png` | 54 | 0,9 s, eenmalig | nog niet gekoppeld |
-| `sleeping.png` | 180 | 3 s, loop | nog niet gekoppeld |
+| `success.png` | 90 | 1.5 s, once | done |
+| `error.png` | 90 | 1.5 s, once | error |
+| `greeting.png` | 54 | 0.9 s, once | not linked yet |
+| `sleeping.png` | 180 | 3 s, loop | not linked yet |
 
-Uitgetekend zonder morphing: per animatie een pose uit `source/clanky-sheet.png`, met opnieuw getekende ogen en effecten en beweging in code. `greeting` wisselt pose op 10 fps zoals de bron; de golfjes lopen op 60 fps.
+Drawn without morphing: each animation uses one pose from `source/clanky-sheet.png`, with redrawn eyes and effects and motion in code. `greeting` switches pose at 10 fps like the source; the waves run at 60 fps.
 
-Opnieuw bouwen:
+Rebuild:
 
 ```
 pip install -r tools/sprites/requirements.txt

@@ -1,10 +1,10 @@
 # Modules
 
-Alles wat Clanky kan, zit in een Rust-module. De kernel (`clanky-core`) start modules in volgorde van afhankelijkheden, geeft ze gedeelde diensten en ruimt ze op. Modules verwijzen niet naar elkaar; ze praten via **services** (vragen en opdrachten) en **events** (meldingen).
+Everything Clanky can do lives in a Rust module. The kernel (`clanky-core`) starts modules in dependency order, gives them shared services and cleans them up. Modules never reference each other; they communicate through **services** (requests and commands) and **events** (notifications).
 
-## Een module toevoegen
+## Adding a module
 
-1. Schrijf de module in `crates/clanky-core/src/<naam>.rs` (of in een eigen crate onder `crates/`):
+1. Write the module in `crates/clanky-core/src/<name>.rs` (or in its own crate under `crates/`):
 
    ```rust
    use clanky_core::{Context, Module, ModuleError};
@@ -16,8 +16,8 @@ Alles wat Clanky kan, zit in een Rust-module. De kernel (`clanky-core`) start mo
    pub struct WeatherModule;
 
    impl Module for WeatherModule {
-       fn id(&self) -> &'static str { "weather" }          // kebab-case; ook naam van het instellingenbestand
-       fn name(&self) -> &'static str { "Weer" }
+       fn id(&self) -> &'static str { "weather" }          // kebab-case; also the settings file name
+       fn name(&self) -> &'static str { "Weather" }
        fn depends_on(&self) -> &'static [&'static str] { &["status"] }
        fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
            let _status = ctx.require::<StatusService>()?;
@@ -28,26 +28,26 @@ Alles wat Clanky kan, zit in een Rust-module. De kernel (`clanky-core`) start mo
    }
    ```
 
-2. Registreer hem in `build_kernel` in `src-tauri/src/lib.rs`. Volgorde maakt niet uit.
-3. Moet de interface erbij? Voeg commands toe in `src-tauri/src/bridge.rs` (en in `generate_handler!`), en de bijbehorende functie in `src/bridge.ts`.
+2. Register it in `build_kernel` in `src-tauri/src/lib.rs`. Order does not matter.
+3. Does the UI need it? Add commands in `src-tauri/src/bridge.rs` (and to `generate_handler!`), plus the matching function in `src/bridge.ts`.
 
-## Wat een module krijgt (`Context`)
+## What a module gets (`Context`)
 
-| Veld | Waarvoor |
+| Field | Purpose |
 |---|---|
-| `events` | `subscribe::<E>()` en `publish(e)`; elk type kan een event zijn. |
-| `services` / `provide` / `require` | Diensten aanbieden en gebruiken, op type. |
-| `settings` | Eigen instellingen (`get`, `set`), opgeslagen als `<config>/settings/<id>.json`. |
+| `events` | `subscribe::<E>()` and `publish(e)`; any type can be an event. |
+| `services` / `provide` / `require` | Offer and use services, by type. |
+| `settings` | Module-scoped settings (`get`, `set`), stored as `<config>/settings/<id>.json`. |
 
-## Foutafhandeling
+## Error handling
 
-- Faalt `setup` (of panict hij), dan worden alleen die module en de modules die ervan afhangen overgeslagen. De rest draait door.
-- Een panic in een event-handler stopt andere handlers niet.
-- `Kernel::list()` (in de UI: command `modules_list`) toont per module `running`, `failed`, `skipped` of `stopped`, met reden.
+- If `setup` fails (or panics), only that module and the modules depending on it are skipped. Everything else keeps running.
+- A panic in an event handler does not stop other handlers.
+- `Kernel::list()` (in the UI: command `modules_list`) shows `running`, `failed`, `skipped` or `stopped` per module, with a reason.
 
-## Huidige modules
+## Current modules
 
-| Module | Doet |
+| Module | Does |
 |---|---|
-| `status` | Houdt de status bij (`idle`, `thinking`, `needs_you`, ...; zie `overlay/STATUSSEN.md`). `done` en `error` vallen na 3 s terug. Service `StatusService`, event `StatusChanged`. |
-| `avatar` | Kiest per status de animatie uit het sprite-manifest. Service `AvatarService`; de UI krijgt een `AvatarView` via event `avatar:view`. |
+| `status` | Tracks the status (`idle`, `thinking`, `needs_you`, ...; see `overlay/STATUSES.md`). `done` and `error` revert after 3 s. Service `StatusService`, event `StatusChanged`. |
+| `avatar` | Picks the animation for each status from the sprite manifest. Service `AvatarService`; the UI receives an `AvatarView` through the `avatar:view` event. |

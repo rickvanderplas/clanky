@@ -1,32 +1,33 @@
 # Clanky
 
-Persoonlijke AI-assistent. Alle logica zit in Rust; functies komen erbij als losse modules. Desktop eerst, iOS later.
+Personal AI assistant. All logic lives in Rust; features are added as separate modules. Desktop first, iOS later.
 
 ## Stack
 
-- **Rust-kern** (`crates/clanky-core`): modules, events, services, instellingen, status en sprites. Geen UI- of Tauri-afhankelijkheden, zodat iOS hem later kan hergebruiken.
-- **Tauri v2** (`src-tauri`): desktop-schil die de kern start en via commands en events aan de interface koppelt.
-- **Dunne webfrontend** (`src`, TypeScript + Vite): tekent alleen wat Rust aanlevert.
+- **Rust core** (`crates/clanky-core`): modules, events, services, settings, status and sprites. No UI or Tauri dependencies, so an iOS app can reuse it later.
+- **Tauri v2** (`src-tauri`): desktop shell that starts the core and connects it to the UI through commands and events.
+- **Thin web frontend** (`src`, TypeScript + Vite): only draws what Rust provides.
 
-## Starten
+## Getting started
 
-Vereist: Rust (stable), Node 20+ en de [Tauri-vereisten](https://v2.tauri.app/start/prerequisites/) voor je OS.
+Requires Rust (stable), Node 20+ and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
 
 ```bash
 npm install
-npm run app:dev     # desktop-app met hot reload
-cargo test          # tests van de Rust-kern
-npm run app:build   # installer bouwen
+npm run app:dev     # desktop app with hot reload
+cargo test          # Rust core tests
+npm run app:build   # build an installer
 ```
 
-## Opbouw
+## Layout
 
 ```
-crates/clanky-core/   kernel, modules en hun logica (Rust)
-src-tauri/            Tauri-app: kernel opbouwen, commands en events (bridge.rs)
-src/                  webfrontend: avatar tekenen, devtools
-assets/sprites/       sprite-sets met manifest.json
-docs/                 MODULES.md, SPRITES-MANIFEST.md, overlay/ (plan voor de status-overlay)
+crates/clanky-core/   kernel, modules and their logic (Rust)
+src-tauri/            Tauri app: builds the kernel, commands and events (bridge.rs)
+src/                  web frontend: draws the avatar, dev controls
+assets/sprites/       sprite sets with manifest.json
+tools/sprites/        scripts that build the sprites
+docs/                 MODULES.md, SPRITES-MANIFEST.md, overlay/ (plan for the status overlay)
 ```
 
-Een module toevoegen: zie [docs/MODULES.md](docs/MODULES.md).
+Adding a module: see [docs/MODULES.md](docs/MODULES.md).

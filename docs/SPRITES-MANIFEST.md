@@ -1,6 +1,6 @@
-# Sprites aansluiten
+# Plugging in sprites
 
-De Rust-module `avatar` leest `assets/sprites/clanky/manifest.json` (meegebundeld als resource), valideert het en kiest per status de animatie. De webfrontend tekent alleen wat Rust aanlevert. Ontbreekt of faalt het manifest, dan toont de app een placeholder-robot.
+The Rust `avatar` module reads `assets/sprites/clanky/manifest.json` (bundled as a resource), validates it and picks the animation for each status. The web frontend only draws what Rust provides. If the manifest is missing or invalid, the app shows a placeholder robot.
 
 ## Manifest
 
@@ -18,18 +18,18 @@ De Rust-module `avatar` leest `assets/sprites/clanky/manifest.json` (meegebundel
 }
 ```
 
-| Veld | Betekenis |
+| Field | Meaning |
 |---|---|
-| `frameWidth`, `frameHeight` | Maat van één frame in pixels. |
-| `fps` | Standaard voor elke animatie; per animatie te overschrijven. |
-| `src` | PNG relatief aan het manifest: één rij frames (strip), of een raster met `columns` kolommen, links-boven naar rechts-onder. |
-| `frames` | Aantal frames. |
-| `loop` | Standaard `true`. Bij `false` blijft het laatste frame staan. |
+| `frameWidth`, `frameHeight` | Size of one frame in pixels. |
+| `fps` | Default for every animation; can be overridden per animation. |
+| `src` | PNG relative to the manifest: a single row of frames (strip), or a grid with `columns` columns, top-left to bottom-right. |
+| `frames` | Number of frames. |
+| `loop` | Defaults to `true`. With `false` the last frame stays visible. |
 
-## Animatienamen
+## Animation names
 
-De naam is gelijk aan de status: `idle`, `thinking`, `reading`, `writing`, `running`, `subagents`, `needs_you`, `done`, `error`, `compacting`. Ontbreekt een animatie, dan speelt `idle`. Extra animaties (bijv. `greeting`) mogen erin staan; die worden genegeerd tot een module ze gebruikt.
+The name equals the status id: `idle`, `thinking`, `reading`, `writing`, `running`, `subagents`, `needs_you`, `done`, `error`, `compacting`. If an animation is missing, `idle` plays. Extra animations (e.g. `greeting`) are allowed; they are ignored until a module uses them.
 
-## Andere opbouw?
+## Format
 
-Het formaat staat in `crates/clanky-core/src/sprites.rs` (`SpriteManifest`). Paden met `..` of een leidende `/` worden geweigerd.
+The format is defined in `crates/clanky-core/src/sprites.rs` (`SpriteManifest`). Paths containing `..` or starting with `/` are rejected.

@@ -1,86 +1,84 @@
 # Plan
 
-Acht fasen, op volgorde. Elke fase heeft een "klaar als"-regel.
+Eight phases, in order. Each phase has a "done when" line.
 
-## Vastgelegde keuzes
+## Decisions
 
-| Onderwerp | Keuze |
+| Topic | Choice |
 |---|---|
-| Platform | Windows 11 |
-| Stack | Tauri v2, TypeScript-frontend |
-| Avatar | Pixel-art robotje; sprites levert de gebruiker aan (gegenereerd met ChatGPT) |
-| Usage | Abonnementslimieten (5-uurs- en weeklimiet), niet tokens of kosten |
-| Geluid | Aan, simpele notificatie-pings |
-| Games | Borderless/windowed; exclusive fullscreen wordt niet ondersteund |
+| Platform | Windows first (desktop), iOS later |
+| Stack | Tauri v2, logic in Rust, thin web frontend |
+| Avatar | Pixel-art robot; sprites in `assets/sprites/clanky/` |
+| Usage | Subscription limits (5-hour and weekly limit), not tokens or cost |
+| Sound | On, simple notification pings |
+| Games | Borderless/windowed; exclusive fullscreen is not supported |
 
-## Fase 0 — Uitzoeken
+## Phase 0: Research
 
-- [ ] Toolchain controleren: Rust, Node, WebView2.
-- [ ] Hooks: actuele lijst van events en de velden in de hook-invoer nalopen in de Claude Code-documentatie.
-- [ ] Hooks: bevestigen dat ze ook vuren voor sessies in de desktop-app, niet alleen in de CLI.
-- [ ] Usage: vaststellen welke bron voor de abonnementslimieten bruikbaar is (zie `USAGE.md`) en de keuze aan de gebruiker voorleggen.
+- [ ] Check the toolchain: Rust, Node, WebView2.
+- [ ] Hooks: review the current list of events and hook input fields in the Claude Code documentation.
+- [ ] Hooks: confirm they also fire for sessions in the desktop app, not only in the CLI.
+- [ ] Usage: determine which source for the subscription limits is usable (see `USAGE.md`) and present the choice to the user.
 
-**Klaar als:** de *Te verifiëren*-punten in `STATUSSEN.md` en `USAGE.md` zijn bijgewerkt met wat er werkelijk geldt, en de usage-bron is gekozen.
+**Done when:** the *To verify* items in `STATUSES.md` and `USAGE.md` are updated with what actually holds, and the usage source is chosen.
 
-## Fase 1 — Overlay-venster
+## Phase 1: Overlay window
 
-- [ ] Tauri-project opzetten.
-- [ ] Venster: transparant, randloos, always-on-top, klik-door, geen taakbalk, geen focus.
-- [ ] Placeholder-robot (een paar gekleurde pixels volstaat) die zichtbaar ademt.
-- [ ] Positie onthouden; standaard rechtsonder op het primaire scherm.
+- [ ] Window: transparent, borderless, always-on-top, click-through, no taskbar entry, no focus.
+- [ ] Clanky visible with the idle animation.
+- [ ] Remember position; default bottom-right on the primary screen.
 
-**Klaar als:** de placeholder zichtbaar blijft boven een game in borderless-modus, klikken erdoorheen gaan en de game focus houdt.
+**Done when:** the avatar stays visible above a game in borderless mode, clicks pass through and the game keeps focus.
 
-## Fase 2 — Listener en statuslogica
+## Phase 2: Listener and status logic
 
-- [ ] HTTP-listener op `127.0.0.1` met een vaste, instelbare poort.
-- [ ] Statusmachine volgens `STATUSSEN.md`, inclusief prioriteit bij meerdere sessies en time-outs terug naar idle.
-- [ ] Testscript dat nepgebeurtenissen stuurt en alle statussen doorloopt.
+- [ ] HTTP listener on `127.0.0.1` with a fixed, configurable port.
+- [ ] Status machine according to `STATUSES.md`, including priority across multiple sessions and timeouts back to idle.
+- [ ] Test script that sends fake events and walks through all statuses.
 
-**Klaar als:** het testscript elke status zichtbaar maakt op de placeholder, in de juiste volgorde en met de juiste prioriteit.
+**Done when:** the test script makes every status visible, in the right order and with the right priority.
 
-## Fase 3 — Hooks aansluiten
+## Phase 3: Connect hooks
 
-- [ ] Hook-commando dat de gebeurtenis doorstuurt: korte timeout, stil falen, altijd exitcode 0.
-- [ ] Installatiestap die de hooks samenvoegt in `~/.claude/settings.json` (back-up, akkoord vragen, niets overschrijven).
-- [ ] Verwijderstap die precies de eigen hooks weer weghaalt.
+- [ ] Hook command that forwards the event: short timeout, fails silently, always exit code 0.
+- [ ] Install step that merges the hooks into `~/.claude/settings.json` (backup, ask for consent, overwrite nothing).
+- [ ] Uninstall step that removes exactly our own hooks.
 
-**Klaar als:** een echte Claude Code-sessie de overlay live aanstuurt, en Claude Code normaal blijft werken als de overlay uit staat.
+**Done when:** a real Claude Code session drives the overlay live, and Claude Code keeps working normally when the overlay is off.
 
-## Fase 4 — Abonnementslimieten
+## Phase 4: Subscription limits
 
-- [ ] Gekozen bron uit fase 0 implementeren.
-- [ ] Balkje onder de robot volgens `USAGE.md`.
-- [ ] Details (percentages, resettijd) bij hover of sneltoets.
+- [ ] Implement the source chosen in phase 0.
+- [ ] Bar below the robot according to `USAGE.md`.
+- [ ] Details (percentages, reset time) on hover or hotkey.
 
-**Klaar als:** het balkje overeenkomt met wat `/usage` in Claude Code laat zien en vanzelf bijwerkt.
+**Done when:** the bar matches what `/usage` in Claude Code shows and updates by itself.
 
-## Fase 5 — Geluid
+## Phase 5: Sound
 
-- [ ] Drie pings genereren volgens `STATUSSEN.md`.
-- [ ] Volume en mute; geen herhaalde pings bij snel opeenvolgende gebeurtenissen.
+- [ ] Generate three pings according to `STATUSES.md`.
+- [ ] Volume and mute; no repeated pings for rapid successive events.
 
-**Klaar als:** elke ping op het juiste moment klinkt en mute alles stil maakt.
+**Done when:** every ping plays at the right moment and mute silences everything.
 
-## Fase 6 — Sprites
+## Phase 6: Sprites
 
-- [ ] Aangeleverde sheets inlezen, snijden en opschonen volgens `SPRITES.md`.
-- [ ] Animatie per status koppelen; placeholder vervangen.
-- [ ] Terugvaloptie: losse poses met beweging in code, als de frames onderling te veel verschillen.
+- [x] Sprites per status in `assets/sprites/clanky/` with a manifest.
+- [x] Animation linked per status; placeholder as fallback.
 
-**Klaar als:** elke status een eigen, herkenbare animatie heeft zonder flikkerende of verspringende frames.
+**Done when:** every status has its own recognisable animation without flickering or jumping frames.
 
-## Fase 7 — Afwerking
+## Phase 7: Finishing
 
-- [ ] Tray-icoon: positie, grootte, volume, mute, afsluiten.
-- [ ] Verslepen met een sneltoets ingedrukt.
-- [ ] Opstarten met Windows (optie, standaard uit).
-- [ ] Installer of losse exe.
+- [ ] Tray icon: position, size, volume, mute, quit.
+- [ ] Drag with a hotkey held.
+- [ ] Start with Windows (option, off by default).
+- [ ] Installer or standalone exe.
 
-**Klaar als:** de app na een herstart van Windows zonder handwerk weer werkt met de bewaarde instellingen.
+**Done when:** after a Windows restart the app works again without manual steps, with its saved settings.
 
-## Later, misschien
+## Later, maybe
 
-- Meerdere schermen kiezen.
-- Automatisch dimmen tijdens rustige momenten.
+- Choose between multiple screens.
+- Dim automatically during quiet moments.
 - Extra skins.

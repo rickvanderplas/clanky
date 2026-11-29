@@ -56,6 +56,31 @@ Each status the core reports maps to a hand-drawn animation: 96 × 96 pixels, 60
 
 Sprites and their manifest live in [`assets/sprites/clanky`](assets/sprites/clanky). The format is described in [docs/SPRITES-MANIFEST.md](docs/SPRITES-MANIFEST.md).
 
+## CI and releases
+
+- **CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request: `cargo fmt`, Clippy (warnings are errors), tests and an app build on Linux, Windows and macOS.
+- **Release** (`.github/workflows/release.yml`) builds installers for all three platforms and attaches them to a draft GitHub Release. To ship a version:
+  1. Bump `version` in `src-tauri/tauri.conf.json` (the tag must match it).
+  2. Push a tag: `git tag v0.1.0 && git push origin v0.1.0`.
+  3. Review the draft release on GitHub and publish it.
+
+  Outputs: `.dmg` (universal, Apple Silicon and Intel), `.msi` and `.exe` (Windows), `.AppImage`, `.deb` and `.rpm` (Linux). Running the workflow by hand builds the same installers as workflow artifacts without a release.
+
+### Code signing (optional)
+
+Builds are unsigned until these repository secrets are set. macOS then signs, and notarizes when the Apple ID secrets are present too:
+
+| Secret | Contents |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Developer ID Application certificate, exported as `.p12` and base64-encoded |
+| `APPLE_CERTIFICATE_PASSWORD` | Password of that `.p12` |
+| `APPLE_SIGNING_IDENTITY` | e.g. `Developer ID Application: Name (TEAMID)` |
+| `APPLE_ID` | Apple ID email used for notarization |
+| `APPLE_PASSWORD` | App-specific password for that Apple ID |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+
+Windows installers are unsigned for now, so SmartScreen shows a warning on first run.
+
 ## Project layout
 
 ```

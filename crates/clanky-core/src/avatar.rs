@@ -39,8 +39,16 @@ pub struct AvatarService {
 }
 
 impl AvatarService {
-    pub fn new(manifest: Option<SpriteManifest>, asset_base: impl Into<String>, status: Arc<StatusService>) -> Self {
-        Self { manifest, asset_base: asset_base.into(), status }
+    pub fn new(
+        manifest: Option<SpriteManifest>,
+        asset_base: impl Into<String>,
+        status: Arc<StatusService>,
+    ) -> Self {
+        Self {
+            manifest,
+            asset_base: asset_base.into(),
+            status,
+        }
     }
 
     pub fn has_sprites(&self) -> bool {
@@ -64,7 +72,11 @@ impl AvatarService {
                 columns: a.columns,
             })
         });
-        AvatarView { status, label: status.label(), sprite }
+        AvatarView {
+            status,
+            label: status.label(),
+            sprite,
+        }
     }
 }
 
@@ -80,7 +92,11 @@ pub struct AvatarModule {
 impl AvatarModule {
     /// `asset_base` is the UI URL prefix of the sprite images, e.g. "sprites/clanky/".
     pub fn new(manifest_path: Option<PathBuf>, asset_base: impl Into<String>) -> Self {
-        Self { manifest_path, asset_base: asset_base.into(), manifest_error: None }
+        Self {
+            manifest_path,
+            asset_base: asset_base.into(),
+            manifest_error: None,
+        }
     }
 }
 
@@ -109,7 +125,11 @@ impl Module for AvatarModule {
             },
         };
         let status = ctx.require::<StatusService>()?;
-        ctx.provide(Arc::new(AvatarService::new(manifest, self.asset_base.clone(), status)))
+        ctx.provide(Arc::new(AvatarService::new(
+            manifest,
+            self.asset_base.clone(),
+            status,
+        )))
     }
 }
 
@@ -133,7 +153,10 @@ mod tests {
         let v = svc.view();
         assert_eq!(v.label, "Needs you");
         assert_eq!(v.sprite.unwrap().src, "sprites/t/waiting.png");
-        assert_eq!(svc.view_for(Status::Writing).sprite.unwrap().src, "sprites/t/idle.png");
+        assert_eq!(
+            svc.view_for(Status::Writing).sprite.unwrap().src,
+            "sprites/t/idle.png"
+        );
 
         let empty = AvatarService::new(None, "", status);
         assert!(empty.view().sprite.is_none());

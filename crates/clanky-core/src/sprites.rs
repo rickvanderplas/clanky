@@ -35,7 +35,8 @@ fn default_true() -> bool {
 
 impl SpriteManifest {
     pub fn parse(json: &str) -> Result<Self, String> {
-        let m: Self = serde_json::from_str(json).map_err(|e| format!("invalid sprite manifest: {e}"))?;
+        let m: Self =
+            serde_json::from_str(json).map_err(|e| format!("invalid sprite manifest: {e}"))?;
         m.validate()?;
         Ok(m)
     }
@@ -74,7 +75,11 @@ impl SpriteManifest {
 
     /// First animation that exists among `names`.
     pub fn pick<'a>(&'a self, names: &[&str]) -> Option<(&'a str, &'a AnimationSpec)> {
-        names.iter().find_map(|n| self.animations.get_key_value(*n).map(|(k, v)| (k.as_str(), v)))
+        names.iter().find_map(|n| {
+            self.animations
+                .get_key_value(*n)
+                .map(|(k, v)| (k.as_str(), v))
+        })
     }
 }
 

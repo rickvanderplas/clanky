@@ -30,13 +30,20 @@ impl Services {
                 existing.owner
             ));
         }
-        map.insert(TypeId::of::<T>(), Entry { owner: owner.to_string(), value });
+        map.insert(
+            TypeId::of::<T>(),
+            Entry {
+                owner: owner.to_string(),
+                value,
+            },
+        );
         Ok(())
     }
 
     pub fn get<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
         let map = self.inner.read().unwrap();
-        map.get(&TypeId::of::<T>()).and_then(|e| e.value.clone().downcast::<T>().ok())
+        map.get(&TypeId::of::<T>())
+            .and_then(|e| e.value.clone().downcast::<T>().ok())
     }
 
     pub fn has<T: Any + Send + Sync>(&self) -> bool {

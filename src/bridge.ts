@@ -98,8 +98,13 @@ export const api = {
   /** The tray menu asks to open the bubble. */
   onChatOpen: (cb: () => void): Promise<UnlistenFn> => listen("chat:open", () => cb()),
 
-  /** Resizes the overlay window around its content; Clanky stays in place. */
-  overlayFit: (width: number, height: number) => invoke<void>("overlay_fit", { width, height }),
+  /** Sets the overlay window's height; nothing on screen moves. */
+  overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
+  /** Shows Clanky's menu (same as the tray menu) at the cursor. */
+  overlayMenu: () => invoke<void>("overlay_menu"),
+  /** The parts of the overlay that take clicks, in px from the window's top-left. */
+  overlayHitRegions: (regions: { x: number; y: number; width: number; height: number }[]) =>
+    invoke<void>("overlay_hit_regions", { regions }),
 
   prefs: () => invoke<Preferences>("prefs_get"),
   /** Saves and returns what was stored (out-of-range values corrected). */

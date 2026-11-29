@@ -71,9 +71,9 @@ pub fn open_glass_window(
 
 #[cfg(target_os = "windows")]
 pub(crate) fn apply_glass(win: &tauri::WebviewWindow) -> bool {
-    // Anthracite tint under the page's own tint (see settings.css), so the desktop
-    // stays a soft blur instead of showing through.
-    window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 200))).is_ok()
+    // A light anthracite tint under the page's own (see tokens.css): the blurred desktop
+    // shows through as liquid glass, still dark enough for cream text.
+    window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 120))).is_ok()
 }
 
 #[cfg(target_os = "macos")]

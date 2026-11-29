@@ -11,15 +11,16 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A new record id: a random positive 63-bit integer, so devices can make ids offline
-/// without clashing. Fits SQLite's `INTEGER`.
+/// A new record id: a random positive 53-bit integer, so devices can make ids offline
+/// without clashing. 53 bits is what a JavaScript number holds exactly, so ids survive
+/// the trip through the UI; it also fits SQLite's `INTEGER`.
 pub fn new_id() -> u64 {
     let mut buf = [0u8; 8];
     if getrandom::getrandom(&mut buf).is_err() {
         // No OS randomness: fall back to the clock, still unique on this device.
         buf = now_ms().to_le_bytes();
     }
-    let id = u64::from_le_bytes(buf) >> 1;
+    let id = u64::from_le_bytes(buf) >> 11;
     id.max(1)
 }
 
@@ -155,6 +156,17 @@ pub mod table {
     pub const ARTIFACTS: &str = "artifacts";
     /// Record id is the artifact id; the payload carries the version number.
     pub const ARTIFACT_VERSIONS: &str = "artifact_versions";
+    pub const THREADS: &str = "threads";
+    /// Append only, like artifact versions.
+    pub const THREAD_MESSAGES: &str = "thread_messages";
+    pub const DECISIONS: &str = "decisions";
+    /// Append only.
+    pub const CHAT_LINES: &str = "chat_lines";
+
+    /// Tables whose records are only ever added, so they never conflict.
+    pub fn append_only(table: &str) -> bool {
+        matches!(table, ARTIFACT_VERSIONS | THREAD_MESSAGES | CHAT_LINES)
+    }
 }
 
 /// One write to a synced table.
@@ -177,7 +189,7 @@ mod tests {
         let a = new_id();
         let b = new_id();
         assert!(a > 0 && b > 0 && a != b);
-        assert!(a <= i64::MAX as u64);
+        assert!(a < 1 << 53);
     }
 
     #[test]

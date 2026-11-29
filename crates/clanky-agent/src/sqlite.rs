@@ -1,4 +1,4 @@
-//! SQLite storage for memories, projects and artifacts (ADR 0001 section 9, ADR 0003).
+//! SQLite storage for memories, projects, artifacts and usage (ADR 0001 section 9, ADR 0003).
 //!
 //! One database file in the app data directory. Access rules stay in [`UserScope`] and
 //! [`crate::project::ProjectService`]; this module only stores rows.
@@ -12,7 +12,8 @@ use crate::identity::UserId;
 use crate::memory::{rank, Memory, MemoryError, MemoryStore, Origin, Scope, UserScope};
 use crate::project::{Project, ProjectId, ProjectStore};
 use crate::sync::{self, table, Change, Clock, Op, Stamp};
-use crate::thread::{Decision, Thread, ThreadMessage, ThreadStore};
+use crate::thread::{Decision, Thread, ThreadId, ThreadMessage, ThreadStore};
+use crate::usage::{PlanLimits, Usage, UsageFilter, UsageRecord, UsageStore};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -38,6 +39,27 @@ CREATE TABLE IF NOT EXISTS artifacts (
     id         INTEGER PRIMARY KEY,
     project_id INTEGER,
     data       TEXT NOT NULL              -- Artifact as JSON
+);
+CREATE TABLE IF NOT EXISTS usage (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          INTEGER NOT NULL,          -- unix seconds
+    provider    TEXT    NOT NULL,
+    model       TEXT,
+    user        TEXT    NOT NULL,
+    project_id  INTEGER,
+    thread_id   INTEGER,
+    conversation TEXT   NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    input_tokens  INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cache_read_tokens  INTEGER NOT NULL,
+    cache_write_tokens INTEGER NOT NULL,
+    cost_usd    REAL
+);
+CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+CREATE TABLE IF NOT EXISTS usage_limits (
+    provider TEXT PRIMARY KEY,
+    data     TEXT NOT NULL                -- PlanLimits as JSON
 );
 CREATE TABLE IF NOT EXISTS artifact_versions (
     artifact_id INTEGER NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
@@ -83,6 +105,12 @@ CREATE TABLE IF NOT EXISTS chat_lines (
     id         INTEGER NOT NULL UNIQUE,
     project_id INTEGER NOT NULL,
     data       TEXT    NOT NULL           -- project chat line as JSON
+);
+CREATE TABLE IF NOT EXISTS shared_settings (
+    id        INTEGER PRIMARY KEY,         -- sync::setting_record(namespace, key)
+    namespace TEXT NOT NULL,
+    key       TEXT NOT NULL,
+    value     TEXT NOT NULL                -- JSON
 );
 -- The newest stamp each record has seen, and whether that was a delete.
 CREATE TABLE IF NOT EXISTS stamps (
@@ -276,6 +304,111 @@ impl SqliteStore {
     /// This device's id in sync.
     pub fn device(&self) -> &str {
         self.clock.device()
+    }
+
+    /// A value in the store's own key/value table, e.g. the last hub sequence seen.
+    pub fn meta(&self, key: &str) -> Option<String> {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {
+            r.get(0)
+        })
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        );
+    }
+
+    /// Records a change to a shared setting made on this device.
+    pub fn record_setting(&self, namespace: &str, key: &str, value: &Value) {
+        let id = sync::setting_record(namespace, key);
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO shared_settings (id, namespace, key, value) VALUES (?1, ?2, ?3, ?4) \
+             ON CONFLICT (id) DO UPDATE SET value = excluded.value",
+            params![id as i64, namespace, key, value.to_string()],
+        );
+        let payload = json!({ "namespace": namespace, "key": key, "value": value });
+        self.record(&db, table::SETTINGS, id, Op::Put, payload);
+    }
+
+    /// Every shared setting stored here: `(namespace, key, value)`.
+    pub fn shared_settings(&self) -> Vec<(String, String, Value)> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT namespace, key, value FROM shared_settings") else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        });
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.filter_map(Result::ok)
+            .filter_map(|(ns, key, v)| Some((ns, key, serde_json::from_str(&v).ok()?)))
+            .collect()
+    }
+
+    /// The newest put payload recorded for a record, here or applied from elsewhere.
+    pub fn last_payload(&self, tbl: &str, record: u64) -> Option<Value> {
+        let db = self.db.lock().unwrap();
+        let text: String = db
+            .query_row(
+                "SELECT payload FROM changes WHERE tbl = ?1 AND record = ?2 AND op = 'put' \
+                 ORDER BY seq DESC LIMIT 1",
+                params![tbl, record as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// The newest local sequence number, 0 when nothing changed yet.
+    pub fn last_seq(&self) -> i64 {
+        let db = self.db.lock().unwrap();
+        db.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes", [], |r| {
+            r.get(0)
+        })
+        .unwrap_or(0)
+    }
+
+    /// The project a stored record belongs to, for the hub's rights check. `None` when
+    /// the record has no project (or is not here).
+    pub fn project_of(&self, tbl: &str, record: u64) -> Option<ProjectId> {
+        let db = self.db.lock().unwrap();
+        let sql = match tbl {
+            table::MEMORIES => "SELECT project_id FROM memories WHERE id = ?1",
+            table::PROJECTS => "SELECT id FROM projects WHERE id = ?1",
+            table::ARTIFACTS | table::ARTIFACT_VERSIONS => {
+                "SELECT project_id FROM artifacts WHERE id = ?1"
+            }
+            table::THREADS => "SELECT project_id FROM threads WHERE id = ?1",
+            table::THREAD_MESSAGES => {
+                "SELECT t.project_id FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?1"
+            }
+            table::DECISIONS => {
+                "SELECT t.project_id FROM decisions d JOIN threads t ON t.id = d.thread_id WHERE d.id = ?1"
+            }
+            table::CHAT_LINES => "SELECT project_id FROM chat_lines WHERE id = ?1",
+            _ => return None,
+        };
+        db.query_row(sql, params![record as i64], |r| r.get::<_, Option<i64>>(0))
+            .optional()
+            .ok()
+            .flatten()
+            .flatten()
+            .map(|p| ProjectId(p as u64))
     }
 
     /// Records a change made on this device.
@@ -527,6 +660,16 @@ impl SqliteStore {
                 db.execute(
                     "INSERT OR IGNORE INTO chat_lines (id, project_id, data) VALUES (?1, ?2, ?3)",
                     params![id, p["project"].as_i64().unwrap_or_default(), p.to_string()],
+                )?;
+            }
+            (table::SETTINGS, Op::Put) => {
+                let (Some(ns), Some(key)) = (p["namespace"].as_str(), p["key"].as_str()) else {
+                    return Ok(false);
+                };
+                db.execute(
+                    "INSERT INTO shared_settings (id, namespace, key, value) VALUES (?1, ?2, ?3, ?4) \
+                     ON CONFLICT (id) DO UPDATE SET value = excluded.value",
+                    params![id, ns, key, p["value"].to_string()],
                 )?;
             }
             (table::THREADS | table::DECISIONS, Op::Delete) => {
@@ -1005,6 +1148,95 @@ impl ArtifactStore for SqliteStore {
     }
 }
 
+impl UsageStore for SqliteStore {
+    fn record(&self, r: &UsageRecord) {
+        let db = self.db.lock().unwrap();
+        let result = db.execute(
+            "INSERT INTO usage (at, provider, model, user, project_id, thread_id, conversation, \
+             duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, \
+             cost_usd) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                r.at as i64,
+                r.provider,
+                r.usage.model,
+                r.user.as_str(),
+                r.project.map(|p| p.0 as i64),
+                r.thread.map(|t| t.0 as i64),
+                r.conversation,
+                r.duration_ms as i64,
+                r.usage.input_tokens as i64,
+                r.usage.output_tokens as i64,
+                r.usage.cache_read_tokens as i64,
+                r.usage.cache_write_tokens as i64,
+                r.usage.cost_usd,
+            ],
+        );
+        if let Err(e) = result {
+            eprintln!("[clanky] usage: cannot save: {e}");
+        }
+    }
+
+    fn records(&self, filter: &UsageFilter) -> Vec<UsageRecord> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) = db.prepare(
+            "SELECT at, provider, model, user, project_id, thread_id, conversation, duration_ms, \
+             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd \
+             FROM usage WHERE at >= ?1 ORDER BY at",
+        ) else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([filter.since as i64], |row| {
+            Ok(UsageRecord {
+                at: row.get::<_, i64>(0)? as u64,
+                provider: row.get(1)?,
+                user: UserId::new(row.get::<_, String>(3)?),
+                project: row.get::<_, Option<i64>>(4)?.map(|p| ProjectId(p as u64)),
+                thread: row.get::<_, Option<i64>>(5)?.map(|t| ThreadId(t as u64)),
+                conversation: row.get(6)?,
+                duration_ms: row.get::<_, i64>(7)? as u64,
+                usage: Usage {
+                    model: row.get(2)?,
+                    input_tokens: row.get::<_, i64>(8)? as u64,
+                    output_tokens: row.get::<_, i64>(9)? as u64,
+                    cache_read_tokens: row.get::<_, i64>(10)? as u64,
+                    cache_write_tokens: row.get::<_, i64>(11)? as u64,
+                    cost_usd: row.get(12)?,
+                },
+            })
+        });
+        match rows {
+            Ok(rows) => rows.flatten().filter(|r| filter.matches(r)).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    fn save_limits(&self, limits: &PlanLimits) {
+        let Ok(data) = serde_json::to_string(limits) else {
+            return;
+        };
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "INSERT INTO usage_limits (provider, data) VALUES (?1, ?2) \
+             ON CONFLICT(provider) DO UPDATE SET data = excluded.data",
+            params![limits.provider, data],
+        );
+    }
+
+    fn load_limits(&self) -> Option<PlanLimits> {
+        let db = self.db.lock().unwrap();
+        let data: String = db
+            .query_row(
+                "SELECT data FROM usage_limits ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()?;
+        serde_json::from_str(&data).ok()
+    }
+}
+
 impl SqliteStore {
     fn json_rows(&self, sql: &str, arg: Option<i64>) -> Vec<Value> {
         let db = self.db.lock().unwrap();
@@ -1265,6 +1497,57 @@ mod tests {
         assert_eq!(m.origin, Origin::Person);
         assert_eq!(store.list(&me, Scope::Private)[0].text, "Likes green tea");
         assert!(store.list(&guest, Scope::Private).is_empty());
+    }
+
+    #[test]
+    fn usage_and_limits_survive_reopening() {
+        use crate::usage::{LimitWindow, UsageService};
+        let path = std::env::temp_dir().join(format!("clanky-usage-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let db = Arc::new(SqliteStore::open(&path).unwrap());
+            let svc = UsageService::new(db);
+            svc.record(UsageRecord {
+                at: 1_000,
+                provider: "claude-cli".into(),
+                user: UserId::new("owner"),
+                project: Some(ProjectId(2)),
+                thread: Some(ThreadId(3)),
+                conversation: "desktop".into(),
+                duration_ms: 1_500,
+                usage: Usage {
+                    model: Some("claude-opus-5-5".into()),
+                    input_tokens: 10,
+                    output_tokens: 20,
+                    cache_read_tokens: 30,
+                    cache_write_tokens: 40,
+                    cost_usd: Some(0.25),
+                },
+            });
+            svc.set_limits(PlanLimits {
+                provider: "claude-cli".into(),
+                windows: vec![LimitWindow {
+                    kind: "five_hour".into(),
+                    utilization: Some(0.5),
+                    resets_at: Some(2_000),
+                    status: "allowed".into(),
+                }],
+                updated: 1_000,
+            });
+        }
+        let svc = UsageService::new(Arc::new(SqliteStore::open(&path).unwrap()));
+        let rows = svc.records(&UsageFilter::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].usage.cache_write_tokens, 40);
+        assert_eq!(rows[0].thread, Some(ThreadId(3)));
+        assert_eq!(svc.limits().unwrap().windows[0].utilization, Some(0.5));
+        assert!(svc
+            .records(&UsageFilter {
+                since: 1_001,
+                ..UsageFilter::default()
+            })
+            .is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Pushes `from`'s outbox into `to`, like a device and the hub would.

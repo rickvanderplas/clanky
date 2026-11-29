@@ -22,6 +22,7 @@ pub mod sqlite;
 pub mod sync;
 pub mod thread;
 pub mod tool;
+pub mod usage;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
@@ -39,3 +40,4 @@ pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 pub use sqlite::SqliteStore;
 pub use thread::{Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadState};
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};
+pub use usage::{PlanLimits, Usage, UsageRecord, UsageReport, UsageService, UsageSummary};

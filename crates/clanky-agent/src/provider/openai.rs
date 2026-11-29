@@ -4,6 +4,7 @@
 use super::sse::for_each_event;
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 use crate::message::{Message, ToolCall};
+use crate::usage::Usage;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -48,6 +49,7 @@ impl OpenAiCompatibleProvider {
             "messages": messages,
             "max_tokens": req.max_tokens,
             "stream": true,
+            "stream_options": {"include_usage": true},
         });
         if !req.tools.is_empty() {
             body["tools"] = req
@@ -158,6 +160,7 @@ pub fn read_stream(
 ) -> Result<ModelResponse, ProviderError> {
     let mut text = String::new();
     let mut calls: Vec<PartialCall> = Vec::new();
+    let mut usage: Option<Usage> = None;
     for_each_event(reader, |ev| {
         if ev.data.trim() == "[DONE]" {
             return Ok(false);
@@ -167,6 +170,16 @@ pub fn read_stream(
         };
         if let Some(msg) = data["error"]["message"].as_str() {
             return Err(ProviderError(format!("model server: {msg}")));
+        }
+        // With `include_usage` the last chunk carries the counts and no choices.
+        if let Some(u) = data["usage"].as_object() {
+            let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+            usage = Some(Usage {
+                model: data["model"].as_str().map(str::to_string),
+                input_tokens: n("prompt_tokens"),
+                output_tokens: n("completion_tokens"),
+                ..Usage::default()
+            });
         }
         let delta = &data["choices"][0]["delta"];
         if let Some(t) = delta["content"].as_str() {
@@ -216,6 +229,7 @@ pub fn read_stream(
         text,
         tool_calls,
         raw: None,
+        usage,
     })
 }
 
@@ -230,6 +244,7 @@ mod tests {
         "data: {\"choices\":[{\"delta\":{\"content\":\"there\"}}]}\n\n",
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"function\":{\"name\":\"memory_recall\",\"arguments\":\"{\\\"query\\\":\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"milk\\\"}\"}}]}}]}\n\n",
+        "data: {\"model\":\"llama\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":4}}\n\n",
         "data: [DONE]\n\n",
     );
 
@@ -243,6 +258,9 @@ mod tests {
         );
         assert_eq!(resp.tool_calls[0].id, "c1");
         assert_eq!(resp.tool_calls[0].input, json!({"query": "milk"}));
+        let usage = resp.usage.unwrap();
+        assert_eq!((usage.input_tokens, usage.output_tokens), (7, 4));
+        assert_eq!(usage.cost_usd, None);
     }
 
     #[test]

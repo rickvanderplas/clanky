@@ -4,7 +4,7 @@
 use crate::AppState;
 use clanky_agent::{
     ConnectionsService, ConnectionsUpdate, ConnectionsView, Directory, Principal, ProjectContext,
-    ProjectId, ProjectService, Source,
+    ProjectId, ProjectService, Source, UsageReport, UsageService, UsageSummary,
 };
 use clanky_code::service::BackendInfo;
 use clanky_code::{CodeService, PermissionAnswer, StartTask, TaskEvent, TaskId, TaskInfo};
@@ -248,6 +248,22 @@ pub async fn connections_claude_login(state: State<'_, AppState>) -> Result<(), 
 #[tauri::command]
 pub async fn connections_refresh(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
     Ok(service::<ConnectionsService>(&state)?.refresh())
+}
+
+/// Tokens, cost and plan limits for the settings window.
+#[tauri::command]
+pub async fn usage_summary(state: State<'_, AppState>) -> Result<UsageSummary, String> {
+    Ok(service::<UsageService>(&state)?.summary(None, clanky_agent::usage::now()))
+}
+
+/// The usage page: the last `days` days, with days starting at local midnight.
+#[tauri::command]
+pub async fn usage_report(
+    state: State<'_, AppState>,
+    days: u32,
+    utc_offset: i64,
+) -> Result<UsageReport, String> {
+    Ok(service::<UsageService>(&state)?.report(days, clanky_agent::usage::now(), utc_offset))
 }
 
 // --- coding workspace ---

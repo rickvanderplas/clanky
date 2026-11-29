@@ -6,6 +6,7 @@
 use super::sse::for_each_event;
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 use crate::message::{Message, RawBlocks, ToolCall};
+use crate::usage::{api_cost, Usage};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader};
 use std::time::Duration;
@@ -223,6 +224,7 @@ pub fn read_stream(
     let mut blocks: Vec<Value> = Vec::new();
     let mut partial_json: Vec<String> = Vec::new();
     let mut stop_reason: Option<String> = None;
+    let mut usage = Usage::default();
 
     for_each_event(reader, |ev| {
         let data: Value = match serde_json::from_str(&ev.data) {
@@ -274,10 +276,16 @@ pub fn read_stream(
                     }
                 }
             }
+            "message_start" => {
+                let m = &data["message"];
+                usage.model = m["model"].as_str().map(str::to_string);
+                add_usage(&mut usage, &m["usage"]);
+            }
             "message_delta" => {
                 if let Some(r) = data["delta"]["stop_reason"].as_str() {
                     stop_reason = Some(r.to_string());
                 }
+                add_usage(&mut usage, &data["usage"]);
             }
             "message_stop" => return Ok(false),
             "error" => {
@@ -321,6 +329,7 @@ pub fn read_stream(
         }
         _ => {}
     }
+    usage.cost_usd = api_cost(&usage);
     Ok(ModelResponse {
         text,
         tool_calls,
@@ -328,7 +337,21 @@ pub fn read_stream(
             provider: ID.into(),
             blocks: Value::Array(blocks),
         }),
+        usage: Some(usage),
     })
+}
+
+/// Usage counts arrive in `message_start` and again, cumulatively, in `message_delta`.
+fn add_usage(usage: &mut Usage, u: &Value) {
+    let set = |field: &mut u64, key: &str| {
+        if let Some(n) = u[key].as_u64() {
+            *field = (*field).max(n);
+        }
+    };
+    set(&mut usage.input_tokens, "input_tokens");
+    set(&mut usage.output_tokens, "output_tokens");
+    set(&mut usage.cache_read_tokens, "cache_read_input_tokens");
+    set(&mut usage.cache_write_tokens, "cache_creation_input_tokens");
 }
 
 fn append(block: &mut Value, field: &str, s: &str) {
@@ -342,7 +365,7 @@ mod tests {
     use crate::tool::{Effect, ToolSpec};
 
     const STREAM: &str = r#"event: message_start
-data: {"type":"message_start","message":{"id":"m1"}}
+data: {"type":"message_start","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"cache_read_input_tokens":0,"output_tokens":1}}}
 
 event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}
@@ -381,7 +404,7 @@ event: content_block_stop
 data: {"type":"content_block_stop","index":2}
 
 event: message_delta
-data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":100000}}
 
 event: message_stop
 data: {"type":"message_stop"}
@@ -400,6 +423,12 @@ data: {"type":"message_stop"}
         assert_eq!(raw.blocks[0]["thinking"], "Need the weather.");
         assert_eq!(raw.blocks[0]["signature"], "sig");
         assert_eq!(raw.blocks[2]["input"], json!({"city": "Utrecht"}));
+        let usage = resp.usage.unwrap();
+        assert_eq!(
+            (usage.input_tokens, usage.output_tokens),
+            (1_000_000, 100_000)
+        );
+        assert!((usage.cost_usd.unwrap() - 6.0).abs() < 1e-9);
     }
 
     #[test]

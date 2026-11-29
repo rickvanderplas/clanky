@@ -59,11 +59,30 @@ export interface ChatView {
   wants_to_talk: boolean;
 }
 
+export type Placement = "bottom_left" | "bottom_right" | "free";
+
+/** Mirrors `clanky_core::preferences::Preferences`. */
+export interface Preferences {
+  start_at_login: boolean;
+  stay_on_top: boolean;
+  placement: Placement;
+  anchor: { x: number; y: number } | null;
+  /** Percent, 75 to 150. */
+  size: number;
+  /** 60 or 30. */
+  fps: number;
+  auto_open_chat: boolean;
+  suggested_replies: boolean;
+  /** 8, 15 or 0 (never). */
+  auto_close_secs: number;
+}
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   modules: () => invoke<ModuleStatus[]>("modules_list"),
   setStatus: (status: Status) => invoke<void>("status_set", { status }),
   avatarView: () => invoke<AvatarView>("avatar_view"),
+  avatarViewFor: (status: Status) => invoke<AvatarView>("avatar_view_for", { status }),
   onAvatarView: (cb: (view: AvatarView) => void): Promise<UnlistenFn> =>
     listen<AvatarView>("avatar:view", (e) => cb(e.payload)),
 
@@ -79,4 +98,13 @@ export const api = {
 
   /** Resizes the overlay window around its content; Clanky stays in place. */
   overlayFit: (width: number, height: number) => invoke<void>("overlay_fit", { width, height }),
+
+  prefs: () => invoke<Preferences>("prefs_get"),
+  /** Saves and returns what was stored (out-of-range values corrected). */
+  setPrefs: (prefs: Preferences) => invoke<Preferences>("prefs_set", { prefs }),
+  onPrefs: (cb: (prefs: Preferences) => void): Promise<UnlistenFn> =>
+    listen<Preferences>("prefs:changed", (e) => cb(e.payload)),
+  openSettings: () => invoke<void>("settings_open"),
+  /** "native" when the OS draws glass behind the settings window. */
+  settingsGlass: () => invoke<"native" | "solid">("settings_glass"),
 };

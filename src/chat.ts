@@ -27,6 +27,7 @@ export class Bubble {
   };
   /** While Clanky "types" his opening line, his newest message stays hidden. */
   private holdBack = false;
+  private showSuggestions = true;
 
   constructor(private onClose: () => void) {
     this.element.className = "bubble";
@@ -71,6 +72,16 @@ export class Bubble {
 
   get isOpen(): boolean {
     return !this.element.hidden;
+  }
+
+  /** True while you are typing or Clanky is answering: not a good moment to close. */
+  get isBusy(): boolean {
+    return this.view.answering || this.input.value.trim() !== "";
+  }
+
+  setShowSuggestions(show: boolean): void {
+    this.showSuggestions = show;
+    this.render();
   }
 
   focus(): void {
@@ -121,7 +132,7 @@ export class Bubble {
     messages.forEach((m) => this.seen.add(m.id));
     this.thinking.hidden = !thinking;
 
-    const chips = thinking || v.answering ? [] : v.suggestions;
+    const chips = thinking || v.answering || !this.showSuggestions ? [] : v.suggestions;
     this.chips.hidden = chips.length === 0;
     this.chips.replaceChildren(
       ...chips.map((label) => {

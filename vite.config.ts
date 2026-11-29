@@ -5,5 +5,11 @@ export default defineConfig({
   clearScreen: false,
   publicDir: "assets",
   server: { port: 1420, strictPort: true, watch: { ignored: ["**/src-tauri/**", "**/crates/**", "**/target/**"] } },
-  build: { target: "es2022", outDir: "dist", emptyOutDir: true },
+  build: {
+    target: "es2022",
+    outDir: "dist",
+    emptyOutDir: true,
+    // One page per window.
+    rollupOptions: { input: { main: "index.html", settings: "settings.html" } },
+  },
 });

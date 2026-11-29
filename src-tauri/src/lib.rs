@@ -3,14 +3,17 @@
 
 mod bridge;
 mod overlay;
+mod settings_window;
 mod tray;
 
 use clanky_core::avatar::AvatarModule;
 use clanky_core::chat::ChatModule;
+use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesService};
 use clanky_core::status::StatusModule;
 use clanky_core::{FileStore, Kernel};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
+use tauri_plugin_autostart::ManagerExt;
 
 /// Shared app state for commands.
 pub struct AppState {
@@ -30,6 +33,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
         .map(|dir| dir.join("sprites/clanky/manifest.json"))
         .filter(|p| p.exists());
 
+    kernel.register(PreferencesModule)?;
     kernel.register(StatusModule)?;
     kernel.register(AvatarModule::new(manifest, "sprites/clanky/"))?;
     kernel.register(ChatModule::default())?;
@@ -48,17 +52,58 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     Ok(kernel)
 }
 
+/// Applies the preferences that live in the shell. `previous` is `None` at startup.
+pub(crate) fn apply_preferences(
+    app: &tauri::AppHandle,
+    previous: Option<&Preferences>,
+    prefs: &Preferences,
+) {
+    if let Some(win) = overlay::window(app) {
+        if previous.map_or(true, |p| p.stay_on_top != prefs.stay_on_top) {
+            let _ = win.set_always_on_top(prefs.stay_on_top);
+        }
+        // A drag already put the window where the new anchor says; only an explicit
+        // change of placement moves it.
+        if previous.map_or(true, |p| {
+            p.placement != prefs.placement || p.size != prefs.size
+        }) {
+            let _ = overlay::place(&win, prefs);
+        }
+    }
+    let autostart = app.autolaunch();
+    if autostart.is_enabled().ok() != Some(prefs.start_at_login) {
+        let result = if prefs.start_at_login {
+            autostart.enable()
+        } else {
+            autostart.disable()
+        };
+        if let Err(e) = result {
+            eprintln!("[clanky] could not change start at login: {e}");
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
+            let prefs = kernel.services().get::<PreferencesService>();
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
             });
+            if let Some(prefs) = prefs {
+                apply_preferences(app.handle(), None, &prefs.get());
+                if let Some(win) = overlay::window(app.handle()) {
+                    overlay::watch_drags(&win, prefs);
+                }
+            }
             if let Some(win) = overlay::window(app.handle()) {
-                overlay::place_default(&win)?;
                 win.show()?;
             }
             tray::create(app.handle())?;
@@ -69,10 +114,15 @@ pub fn run() {
             bridge::modules_list,
             bridge::status_set,
             bridge::avatar_view,
+            bridge::avatar_view_for,
             bridge::chat_view,
             bridge::chat_send,
             bridge::chat_acknowledge,
             bridge::overlay_fit,
+            bridge::prefs_get,
+            bridge::prefs_set,
+            bridge::settings_open,
+            bridge::settings_glass,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

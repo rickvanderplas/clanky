@@ -17,6 +17,7 @@ pub mod module;
 pub mod policy;
 pub mod project;
 pub mod provider;
+pub mod sqlite;
 pub mod tool;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
@@ -31,4 +32,5 @@ pub use project::{
     Source,
 };
 pub use provider::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
+pub use sqlite::SqliteStore;
 pub use tool::{Effect, Tool, ToolContext, ToolError, ToolRegistry, ToolSpec};

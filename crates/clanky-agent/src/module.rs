@@ -21,13 +21,14 @@ use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Role, User, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
 use crate::project::ProjectId;
-use crate::project::{InMemoryProjects, ProjectService};
+use crate::project::{InMemoryProjects, ProjectService, ProjectStore};
 use crate::provider::anthropic::AnthropicConfig;
 use crate::provider::claude_cli::ClaudeCliConfig;
 use crate::provider::openai::{OpenAiConfig, DEFAULT_BASE_URL};
 use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
+use crate::sqlite::SqliteStore;
 use crate::tool::ToolRegistry;
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
@@ -303,6 +304,8 @@ pub fn main_provider(
 pub struct AgentModule {
     tools: Arc<ToolRegistry>,
     secrets: Arc<dyn SecretStore>,
+    /// SQLite file for memories and projects; `None` keeps them in memory only.
+    database: Option<PathBuf>,
 }
 
 impl AgentModule {
@@ -315,7 +318,34 @@ impl AgentModule {
         Self {
             tools: Arc::new(ToolRegistry::new()),
             secrets,
+            database: None,
         }
+    }
+
+    /// Stores memories and projects in the SQLite file at `path`.
+    pub fn with_database(mut self, path: PathBuf) -> Self {
+        self.database = Some(path);
+        self
+    }
+
+    /// The SQLite store, or in-memory stores when there is no database or it fails to open.
+    fn stores(&self) -> (Arc<dyn MemoryStore>, Arc<dyn ProjectStore>) {
+        if let Some(path) = &self.database {
+            match SqliteStore::open(path) {
+                Ok(db) => {
+                    let db = Arc::new(db);
+                    return (db.clone(), db);
+                }
+                Err(e) => eprintln!(
+                    "[clanky] agent: cannot open {}: {e}; memories are not saved",
+                    path.display()
+                ),
+            }
+        }
+        (
+            Arc::new(InMemoryStore::new()),
+            Arc::new(InMemoryProjects::new()),
+        )
     }
 }
 
@@ -349,15 +379,12 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let memory: Arc<dyn MemoryStore> = Arc::new(InMemoryStore::new());
+        let (memory, project_store) = self.stores();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
             .register(ctx.id, RecallTool::new(memory.clone()))?;
-        let projects = Arc::new(ProjectService::new(
-            Arc::new(InMemoryProjects::new()),
-            memory.clone(),
-        ));
+        let projects = Arc::new(ProjectService::new(project_store, memory.clone()));
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;

@@ -1,0 +1,335 @@
+//! SQLite storage for memories and projects (ADR 0001 section 9, ADR 0003).
+//!
+//! One database file in the app data directory. Access rules stay in [`UserScope`] and
+//! [`crate::project::ProjectService`]; this module only stores rows.
+
+use crate::identity::UserId;
+use crate::memory::{rank, Memory, MemoryError, MemoryStore, Scope, UserScope};
+use crate::project::{Project, ProjectId, ProjectStore};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS memories (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope      TEXT    NOT NULL,          -- private | household | project
+    project_id INTEGER,                   -- set for project memories
+    owner      TEXT    NOT NULL,
+    text       TEXT    NOT NULL,
+    created    INTEGER NOT NULL           -- unix seconds
+);
+CREATE INDEX IF NOT EXISTS memories_project ON memories(project_id);
+CREATE TABLE IF NOT EXISTS projects (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    data TEXT NOT NULL                    -- Project as JSON
+);
+";
+
+pub struct SqliteStore {
+    db: Mutex<Connection>,
+}
+
+#[derive(Debug)]
+pub struct StoreError(pub String);
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl SqliteStore {
+    /// Opens (or creates) the database at `path`, creating parent folders.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| StoreError(e.to_string()))?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    /// A private database that lives only as long as this value; for tests.
+    pub fn in_memory() -> Result<Self, StoreError> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(db: Connection) -> Result<Self, StoreError> {
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.execute_batch(SCHEMA)?;
+        Ok(Self { db: Mutex::new(db) })
+    }
+
+    fn memories(&self) -> Vec<Memory> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) =
+            db.prepare("SELECT id, scope, project_id, owner, text, created FROM memories")
+        else {
+            return Vec::new();
+        };
+        let rows = stmt.query_map([], |r| {
+            let scope: String = r.get(1)?;
+            let project: Option<i64> = r.get(2)?;
+            Ok((
+                r.get::<_, i64>(0)?,
+                scope,
+                project,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, i64>(5)?,
+            ))
+        });
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.filter_map(Result::ok)
+            .filter_map(|(id, scope, project, owner, text, created)| {
+                let scope = match (scope.as_str(), project) {
+                    ("private", _) => Scope::Private,
+                    ("household", _) => Scope::Household,
+                    ("project", Some(p)) => Scope::Project(ProjectId(p as u64)),
+                    _ => return None,
+                };
+                Some(Memory {
+                    id: id as u64,
+                    scope,
+                    owner: UserId::new(owner),
+                    text,
+                    created: UNIX_EPOCH + Duration::from_secs(created.max(0) as u64),
+                })
+            })
+            .collect()
+    }
+}
+
+fn scope_columns(scope: Scope) -> (&'static str, Option<i64>) {
+    match scope {
+        Scope::Private => ("private", None),
+        Scope::Household => ("household", None),
+        Scope::Project(id) => ("project", Some(id.0 as i64)),
+    }
+}
+
+fn err(e: rusqlite::Error) -> MemoryError {
+    MemoryError(e.to_string())
+}
+
+impl MemoryStore for SqliteStore {
+    fn remember(&self, who: &UserScope, scope: Scope, text: &str) -> Result<Memory, MemoryError> {
+        if !who.can_write(scope) {
+            return Err(MemoryError(format!(
+                "not allowed to write {scope:?} memory"
+            )));
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(MemoryError("memory text is empty".into()));
+        }
+        let created = SystemTime::now();
+        let secs = created
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+        let (kind, project) = scope_columns(scope);
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO memories (scope, project_id, owner, text, created) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![kind, project, who.user().as_str(), text, secs],
+        )
+        .map_err(err)?;
+        Ok(Memory {
+            id: db.last_insert_rowid() as u64,
+            scope,
+            owner: who.user().clone(),
+            text: text.to_string(),
+            created: UNIX_EPOCH + Duration::from_secs(secs as u64),
+        })
+    }
+
+    fn recall(&self, who: &UserScope, query: &str, limit: usize) -> Vec<Memory> {
+        rank(self.memories().iter(), who, query, limit)
+    }
+
+    fn forget(&self, who: &UserScope, id: u64) -> Result<bool, MemoryError> {
+        let Some(memory) = self
+            .memories()
+            .into_iter()
+            .find(|m| m.id == id && who.can_read(m))
+        else {
+            return Ok(false);
+        };
+        if !who.can_write(memory.scope) {
+            return Err(MemoryError("not allowed to delete this memory".into()));
+        }
+        let db = self.db.lock().unwrap();
+        let n = db
+            .execute("DELETE FROM memories WHERE id = ?1", params![id as i64])
+            .map_err(err)?;
+        Ok(n > 0)
+    }
+
+    fn purge_user(&self, user: &UserId) -> usize {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "DELETE FROM memories WHERE scope = 'private' AND owner = ?1",
+            params![user.as_str()],
+        )
+        .unwrap_or(0)
+    }
+
+    fn purge_project(&self, project: ProjectId) -> usize {
+        let db = self.db.lock().unwrap();
+        db.execute(
+            "DELETE FROM memories WHERE scope = 'project' AND project_id = ?1",
+            params![project.0 as i64],
+        )
+        .unwrap_or(0)
+    }
+}
+
+fn to_json(p: &Project) -> String {
+    serde_json::to_string(p).unwrap_or_default()
+}
+
+impl ProjectStore for SqliteStore {
+    fn insert(&self, mut project: Project) -> Project {
+        let db = self.db.lock().unwrap();
+        if db
+            .execute("INSERT INTO projects (data) VALUES ('{}')", [])
+            .is_ok()
+        {
+            project.id = ProjectId(db.last_insert_rowid() as u64);
+            let _ = db.execute(
+                "UPDATE projects SET data = ?1 WHERE id = ?2",
+                params![to_json(&project), project.id.0 as i64],
+            );
+        }
+        project
+    }
+
+    fn get(&self, id: ProjectId) -> Option<Project> {
+        let db = self.db.lock().unwrap();
+        let data: Option<String> = db
+            .query_row(
+                "SELECT data FROM projects WHERE id = ?1",
+                params![id.0 as i64],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        data.and_then(|d| serde_json::from_str(&d).ok())
+    }
+
+    fn all(&self) -> Vec<Project> {
+        let db = self.db.lock().unwrap();
+        let Ok(mut stmt) = db.prepare("SELECT data FROM projects ORDER BY id") else {
+            return Vec::new();
+        };
+        let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
+            return Vec::new();
+        };
+        rows.filter_map(Result::ok)
+            .filter_map(|d| serde_json::from_str(&d).ok())
+            .collect()
+    }
+
+    fn put(&self, project: Project) {
+        let db = self.db.lock().unwrap();
+        let _ = db.execute(
+            "UPDATE projects SET data = ?1 WHERE id = ?2",
+            params![to_json(&project), project.id.0 as i64],
+        );
+    }
+
+    fn remove(&self, id: ProjectId) -> bool {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM projects WHERE id = ?1", params![id.0 as i64])
+            .map(|n| n > 0)
+            .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::{Assurance, Principal, Role};
+    use crate::project::{ProjectService, Source};
+    use std::sync::Arc;
+
+    fn owner() -> Principal {
+        Principal {
+            user: UserId::new("o"),
+            role: Role::Owner,
+            assurance: Assurance::Verified,
+            display_name: "o".into(),
+        }
+    }
+
+    #[test]
+    fn memories_and_projects_survive_reopening() {
+        let path = std::env::temp_dir().join(format!("clanky-test-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id;
+        {
+            let store = Arc::new(SqliteStore::open(&path).unwrap());
+            let svc = ProjectService::new(store.clone(), store.clone());
+            let project = svc.create(&owner(), "Clanky").unwrap();
+            let project = svc
+                .add_source(
+                    &owner(),
+                    project.id,
+                    Source::Folder {
+                        path: "/notes".into(),
+                    },
+                )
+                .unwrap();
+            id = project.id;
+            let scope = UserScope::in_project(&owner(), &project);
+            store
+                .remember(&scope, Scope::Project(id), "Branches use feat/ names")
+                .unwrap();
+            store
+                .remember(&UserScope::of(&owner()), Scope::Private, "Likes tea")
+                .unwrap();
+        }
+        let store = Arc::new(SqliteStore::open(&path).unwrap());
+        let svc = ProjectService::new(store.clone(), store.clone());
+        let project = svc.get(&owner(), id).unwrap();
+        assert_eq!(project.name, "Clanky");
+        assert_eq!(project.sources.len(), 1);
+        let in_project = UserScope::in_project(&owner(), &project);
+        assert_eq!(store.recall(&in_project, "branches", 5).len(), 1);
+        assert!(store
+            .recall(&UserScope::of(&owner()), "branches", 5)
+            .is_empty());
+        assert_eq!(store.recall(&UserScope::of(&owner()), "tea", 5).len(), 1);
+
+        svc.delete(&owner(), id).unwrap();
+        assert!(store.recall(&in_project, "branches", 5).is_empty());
+        assert!(svc.list(&owner(), true).is_empty());
+        drop(svc);
+        drop(store);
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+        }
+    }
+
+    #[test]
+    fn rights_are_checked_like_the_memory_store() {
+        let store = SqliteStore::in_memory().unwrap();
+        let guest = UserScope::of(&Principal::guest());
+        assert!(store.remember(&guest, Scope::Private, "x").is_err());
+        let me = UserScope::of(&owner());
+        let m = store.remember(&me, Scope::Private, "Secret").unwrap();
+        assert_eq!(store.forget(&guest, m.id), Ok(false));
+        assert_eq!(store.forget(&me, m.id), Ok(true));
+        assert_eq!(store.purge_user(&UserId::new("o")), 0);
+    }
+}

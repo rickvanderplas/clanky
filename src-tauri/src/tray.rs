@@ -35,6 +35,7 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
+    let projects = MenuItem::with_id(app, "projects", "Projects", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Clanky", true, None::<&str>)?;
     Menu::with_items(
@@ -42,6 +43,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &talk,
             &say,
+            &projects,
             &settings,
             &PredefinedMenuItem::separator(app)?,
             &quit,
@@ -59,6 +61,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         "say" => {
             if let Some(chat) = chat(app) {
                 chat.say(sample_line(SAID.fetch_add(1, Ordering::Relaxed)));
+            }
+        }
+        "projects" => {
+            if let Err(e) = crate::projects::open(app) {
+                eprintln!("[clanky] could not open projects: {e}");
             }
         }
         "settings" => {

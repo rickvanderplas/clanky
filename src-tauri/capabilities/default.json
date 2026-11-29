@@ -1,9 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the overlay and settings windows.",
+  "description": "Permissions for the overlay, settings and projects windows.",
   "windows": [
     "settings",
+    "projects",
     "main"
   ],
   "permissions": [

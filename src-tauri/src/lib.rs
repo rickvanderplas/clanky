@@ -3,6 +3,7 @@
 
 mod bridge;
 mod overlay;
+mod projects;
 mod settings_window;
 mod tray;
 
@@ -95,6 +96,9 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .register_uri_scheme_protocol("artifact", |ctx, request| {
+            projects::artifact_protocol(ctx.app_handle(), &request)
+        })
         .setup(|app| {
             // A desktop companion, not a regular app: no Dock icon, and opening Clanky
             // never pulls you back to another Space.
@@ -143,6 +147,25 @@ pub fn run() {
             bridge::connections_set_api_key,
             bridge::connections_claude_login,
             bridge::connections_refresh,
+            projects::projects_open,
+            projects::projects_glass,
+            projects::projects_list,
+            projects::project_create,
+            projects::project_view,
+            projects::project_update,
+            projects::project_add_source,
+            projects::project_remove_source,
+            projects::project_memory_edit,
+            projects::project_memory_delete,
+            projects::artifact_view,
+            projects::artifact_restore,
+            projects::artifact_set_network,
+            projects::thread_view,
+            projects::thread_stop,
+            projects::thread_send,
+            projects::decision_answer,
+            projects::project_chat_lines,
+            projects::project_chat_send,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Clanky");

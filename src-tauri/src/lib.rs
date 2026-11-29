@@ -96,6 +96,10 @@ pub fn run() {
             None,
         ))
         .setup(|app| {
+            // A desktop companion, not a regular app: no Dock icon, and opening Clanky
+            // never pulls you back to another Space.
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
@@ -109,6 +113,7 @@ pub fn run() {
                 }
             }
             if let Some(win) = overlay::window(app.handle()) {
+                overlay::follow_spaces(&win);
                 overlay::watch_cursor(&win);
                 win.show()?;
             }

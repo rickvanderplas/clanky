@@ -9,10 +9,12 @@ use crate::project::{Project, ProjectError, ProjectId, ProjectService};
 use crate::provider::{ModelProvider, ModelRequest, ProviderError};
 use crate::thread::ThreadId;
 use crate::tool::{ToolContext, ToolRegistry, ToolSpec};
+use crate::usage::{Usage, UsageRecord, UsageService};
 use clanky_core::status::{Status, StatusService};
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Clanky's default character. Deliberately thin: the model's own judgement does the rest.
 pub const PERSONA: &str = "\
@@ -145,6 +147,7 @@ pub struct Agent {
     policy: Arc<Policy>,
     confirmer: Arc<dyn Confirmer>,
     status: Option<Arc<dyn StatusSink>>,
+    usage: Option<Arc<UsageService>>,
     sessions: Mutex<HashMap<SessionKey, Vec<Message>>>,
 }
 
@@ -166,6 +169,7 @@ impl Agent {
             policy: Arc::new(Policy::new()),
             confirmer: Arc::new(DenyAll),
             status: None,
+            usage: None,
             sessions: Mutex::default(),
         }
     }
@@ -187,6 +191,32 @@ impl Agent {
         self
     }
 
+    fn record_usage(
+        &self,
+        provider: &dyn ModelProvider,
+        principal: &Principal,
+        turn: &Turn,
+        started: Instant,
+        usage: Option<Usage>,
+    ) {
+        let Some(service) = &self.usage else { return };
+        if let Some(limits) = provider.plan_limits() {
+            service.set_limits(limits);
+        }
+        if let Some(usage) = usage {
+            service.record(UsageRecord {
+                at: crate::usage::now(),
+                provider: provider.id().to_string(),
+                user: principal.user.clone(),
+                project: turn.project,
+                thread: turn.thread,
+                conversation: turn.conversation_id.to_string(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                usage,
+            });
+        }
+    }
+
     /// Who is speaking on `channel`.
     pub fn principal(&self, channel: &str, speaker: Option<&str>) -> Principal {
         self.directory.resolve(channel, speaker)
@@ -199,6 +229,12 @@ impl Agent {
 
     pub fn with_confirmer(mut self, confirmer: Arc<dyn Confirmer>) -> Self {
         self.confirmer = confirmer;
+        self
+    }
+
+    /// Records tokens, cost and duration of every model call.
+    pub fn with_usage(mut self, usage: Arc<UsageService>) -> Self {
+        self.usage = Some(usage);
         self
     }
 
@@ -306,9 +342,16 @@ impl Agent {
                 }
                 on_text(t);
             };
-            let response = provider
-                .complete(&request, &mut on_step_text)
-                .map_err(AgentError::Provider)?;
+            let started = Instant::now();
+            let response = provider.complete(&request, &mut on_step_text);
+            self.record_usage(
+                provider.as_ref(),
+                principal,
+                &turn,
+                started,
+                response.as_ref().ok().and_then(|r| r.usage.clone()),
+            );
+            let response = response.map_err(AgentError::Provider)?;
             if !response.text.is_empty() {
                 paragraphs.push(response.text.clone());
             }
@@ -560,6 +603,33 @@ mod tests {
             text: t.into(),
             ..ModelResponse::default()
         }
+    }
+
+    #[test]
+    fn records_usage_per_call_and_user() {
+        use crate::usage::{InMemoryUsage, Usage, UsageFilter, UsageService};
+        let mut s = setup(None);
+        let usage = Arc::new(UsageService::new(Arc::new(InMemoryUsage::default())));
+        s.agent = s.agent.with_usage(usage.clone());
+        s.provider.push(Ok(ModelResponse {
+            usage: Some(Usage {
+                input_tokens: 12,
+                output_tokens: 3,
+                cost_usd: Some(0.01),
+                ..Usage::default()
+            }),
+            ..text("Noted.")
+        }));
+        s.agent
+            .run_turn(turn("desktop", None, "hi"), &mut |_| {})
+            .unwrap();
+        let rows = usage.records(&UsageFilter::default());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].user, UserId::new("owner"));
+        assert_eq!(
+            (rows[0].usage.input_tokens, rows[0].conversation.as_str()),
+            (12, "c1")
+        );
     }
 
     fn remember(fact: &str) -> ModelResponse {

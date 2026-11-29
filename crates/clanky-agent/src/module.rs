@@ -30,8 +30,11 @@ use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
 use crate::sqlite::SqliteStore;
-use crate::thread::{self, Limits, Thread, ThreadManager, ThreadRunner, ThreadStore};
+use crate::thread::{
+    self, Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadStore,
+};
 use crate::tool::ToolRegistry;
+use crate::usage::{InMemoryUsage, UsageNames, UsageService, UsageStore};
 use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
@@ -527,6 +530,40 @@ pub fn main_provider(
     }
 }
 
+/// Memories, projects, artifacts, usage and, with a database, threads.
+type Stores = (
+    Arc<dyn MemoryStore>,
+    Arc<dyn ProjectStore>,
+    Arc<dyn ArtifactStore>,
+    Arc<dyn UsageStore>,
+    Option<Arc<dyn ThreadStore>>,
+);
+
+/// Project and thread names for the usage breakdown.
+struct Names {
+    projects: Arc<dyn ProjectStore>,
+    threads: Arc<ThreadManager>,
+}
+
+impl UsageNames for Names {
+    fn project(&self, id: ProjectId) -> Option<String> {
+        self.projects.get(id).map(|p| p.name)
+    }
+
+    fn thread(&self, id: ThreadId) -> Option<(String, String)> {
+        let t = self.threads.get(id)?;
+        let agent = match t.runner {
+            Runner::Clanky => "Clanky".to_string(),
+            Runner::Coding { backend } => match backend.as_str() {
+                "claude" | "claude-code" => "Claude Code".to_string(),
+                "codex" => "Codex".to_string(),
+                other => other.to_string(),
+            },
+        };
+        Some((t.title, agent))
+    }
+}
+
 pub struct AgentModule {
     tools: Arc<ToolRegistry>,
     secrets: Arc<dyn SecretStore>,
@@ -560,7 +597,7 @@ impl AgentModule {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db.clone(), db.clone(), Some(db));
+                    return (db.clone(), db.clone(), db.clone(), db.clone(), Some(db));
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -572,18 +609,11 @@ impl AgentModule {
             Arc::new(InMemoryStore::new()),
             Arc::new(InMemoryProjects::new()),
             Arc::new(InMemoryArtifacts::new()),
+            Arc::new(InMemoryUsage::default()),
             None,
         )
     }
 }
-
-/// Memory, projects, artifacts and, with a database, threads.
-type Stores = (
-    Arc<dyn MemoryStore>,
-    Arc<dyn ProjectStore>,
-    Arc<dyn ArtifactStore>,
-    Option<Arc<dyn ThreadStore>>,
-);
 
 impl Default for AgentModule {
     fn default() -> Self {
@@ -616,7 +646,9 @@ impl Module for AgentModule {
             },
             LOCAL_CHANNELS,
         ));
-        let (memory, project_store, artifact_store, thread_store) = self.stores();
+        let (memory, project_store, artifact_store, usage_store, thread_store) = self.stores();
+        let usage = Arc::new(UsageService::new(usage_store));
+        let project_names = project_store.clone();
         self.tools
             .register(ctx.id, RememberTool::new(memory.clone()))?;
         self.tools
@@ -641,6 +673,10 @@ impl Module for AgentModule {
         for tool in thread::tools(threads.clone()) {
             self.tools.register(ctx.id, tool)?;
         }
+        usage.set_names(Arc::new(Names {
+            projects: project_names,
+            threads: threads.clone(),
+        }));
 
         let chat = ctx.require::<ChatService>()?;
         let status = ctx.require::<StatusService>()?;
@@ -658,12 +694,13 @@ impl Module for AgentModule {
             });
         }
         let settings = ctx.settings.clone();
-        let (tools, dir, mem, projs, thr, pc) = (
+        let (tools, dir, mem, projs, thr, use_, pc) = (
             self.tools.clone(),
             directory.clone(),
             memory.clone(),
             projects.clone(),
             threads.clone(),
+            usage.clone(),
             project_chat.clone(),
         );
         let install = move |provider: Result<Arc<dyn ModelProvider>, String>| match provider {
@@ -672,6 +709,7 @@ impl Module for AgentModule {
                     let mut agent =
                         Agent::new(provider.clone(), tools.clone(), dir.clone(), mem.clone())
                             .with_projects(projs.clone())
+                            .with_usage(use_.clone())
                             .with_config(AgentConfig {
                                 persona: non_empty(settings.get("persona", String::new()))
                                     .unwrap_or_else(|| PERSONA.to_string()),
@@ -706,6 +744,7 @@ impl Module for AgentModule {
         ctx.provide(projects)?;
         ctx.provide(artifacts)?;
         ctx.provide(threads)?;
+        ctx.provide(usage)?;
         ctx.provide(project_chat)?;
         ctx.provide(Arc::new(memory))
     }

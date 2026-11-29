@@ -143,6 +143,7 @@ Isolation is enforced in the storage layer: every memory and history query takes
 - One SQLite database in the app data directory (`rusqlite`, bundled): users, identities, sessions, messages, memories (+ FTS5), permission overrides, audit log.
 - API keys and PINs go to the OS keychain (`keyring`), never to settings JSON or the database. PINs are stored hashed.
 - Encryption at rest (SQLCipher) is an option for later; it adds a key-management question, so it is not part of the first version.
+- Usage: every model call is stored in `usage` (time, provider, model, user, project, thread, conversation, duration, input/output/cache tokens, cost). Each provider reports its own numbers: the Claude API gives tokens and Clanky prices them at list price; Claude Code (`claude -p`) gives tokens and the API-equivalent cost in its `result` line; a local model gives tokens only. Claude Code also reports the plan's 5-hour and weekly windows (`rate_limit_event`: utilization, reset time, status); Clanky keeps the last one in `usage_limits`. Clanky only reads what the official CLI prints: no unofficial endpoints and no reuse of its credentials.
 
 ### 10. Privacy and safety
 

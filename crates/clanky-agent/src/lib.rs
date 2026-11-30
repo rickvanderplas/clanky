@@ -10,6 +10,7 @@
 
 pub mod agent;
 pub mod artifact;
+pub mod bridge;
 pub mod confirm;
 pub mod connections;
 pub mod identity;
@@ -28,6 +29,7 @@ pub mod usage;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
+pub use bridge::{McpAccess, ToolBridge, ToolBridges};
 pub use confirm::Confirmations;
 pub use connections::{
     ConnectionsService, ConnectionsUpdate, ConnectionsView, Keychain, MemorySecrets, SecretStore,

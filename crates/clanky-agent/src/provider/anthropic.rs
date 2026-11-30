@@ -475,6 +475,7 @@ data: {"type":"message_stop"}
                 effect: Effect::Read,
             }],
             max_tokens: 1000,
+            mcp: None,
         };
         let body = provider.body(&req, true);
         assert_eq!(body["model"], DEFAULT_MODEL);

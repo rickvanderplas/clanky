@@ -3,12 +3,14 @@
 //!
 //! It speaks MCP's Streamable HTTP transport (plain JSON responses) on `127.0.0.1` only.
 //! Every session has its own bearer token, bound to one principal and project, so an
-//! agent only gets the tools that person may use, scoped to that project.
+//! agent only gets the tools that person may use, scoped to that project. The chat brain
+//! uses it too when it runs on Claude Code ([`ChatBridge`]).
 
 use crate::claude;
 use crate::event::{ActionKind, PermissionAnswer, PermissionRequest};
 use clanky_agent::{
-    Decision, Policy, Principal, Project, ThreadId, ToolContext, ToolRegistry, ToolSpec,
+    Confirmer, Decision, Effect, McpAccess, Policy, Principal, Project, ThreadId, ToolBridge,
+    ToolCall, ToolContext, ToolRegistry, ToolSpec,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -219,6 +221,73 @@ impl McpHandler {
     }
 }
 
+/// Serves the tools to the chat brain when it runs on Claude Code: one MCP session per
+/// turn, with confirmations going to the agent's own [`Confirmer`] (the dialog).
+pub struct ChatBridge {
+    handler: McpHandler,
+    url: String,
+    tools: Arc<ToolRegistry>,
+}
+
+impl ChatBridge {
+    pub fn new(server: &McpServer, tools: Arc<ToolRegistry>) -> Self {
+        Self {
+            handler: server.handler.clone(),
+            url: server.url().to_string(),
+            tools,
+        }
+    }
+}
+
+impl ToolBridge for ChatBridge {
+    fn open(
+        &self,
+        principal: &Principal,
+        conversation_id: &str,
+        project: Option<&Project>,
+        thread: Option<ThreadId>,
+        confirmer: Arc<dyn Confirmer>,
+    ) -> Option<McpAccess> {
+        let (who, tools) = (principal.clone(), self.tools.clone());
+        let approver: Approver = Arc::new(move |req: PermissionRequest| {
+            let spec = tools
+                .get(&req.tool)
+                .map(|t| t.spec().clone())
+                .unwrap_or_else(|| ToolSpec {
+                    name: req.tool.clone(),
+                    description: req.title.clone(),
+                    input_schema: json!({}),
+                    effect: Effect::External,
+                });
+            let call = ToolCall {
+                id: req.id,
+                name: req.tool,
+                input: req.input,
+            };
+            if confirmer.confirm(&who, &spec, &call) {
+                PermissionAnswer::AllowOnce
+            } else {
+                PermissionAnswer::Deny
+            }
+        });
+        let token = self.handler.open(McpSession {
+            principal: principal.clone(),
+            project: project.cloned(),
+            conversation_id: conversation_id.to_string(),
+            thread,
+            approver,
+        });
+        Some(McpAccess {
+            url: self.url.clone(),
+            token,
+        })
+    }
+
+    fn close(&self, token: &str) {
+        self.handler.close(token);
+    }
+}
+
 /// 128 bits from the OS-seeded hasher; enough for a local, short-lived bearer token.
 fn random_hex() -> String {
     use std::collections::hash_map::RandomState;
@@ -335,7 +404,7 @@ fn serve(handler: &McpHandler, mut request: tiny_http::Request) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clanky_agent::{Assurance, Effect, Role, Tool, ToolError, UserId};
+    use clanky_agent::{Assurance, Role, Tool, ToolError, UserId};
     use std::io::Read;
 
     struct Echo(ToolSpec);
@@ -490,6 +559,56 @@ mod tests {
             .0,
             202
         );
+    }
+
+    struct Answer(bool, Arc<Mutex<Vec<String>>>);
+
+    impl Confirmer for Answer {
+        fn confirm(&self, _: &Principal, tool: &ToolSpec, call: &ToolCall) -> bool {
+            self.1
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", tool.description, call.name));
+            self.0
+        }
+    }
+
+    #[test]
+    fn chat_bridge_asks_the_agents_confirmer() {
+        let tools = Arc::new(ToolRegistry::new());
+        tools
+            .register("t", echo("shop_buy", Effect::External))
+            .unwrap();
+        let server =
+            McpServer::start(McpHandler::new(tools.clone(), Arc::new(Policy::new()))).unwrap();
+        let bridge = ChatBridge::new(&server, tools);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let who = session(Role::Owner, PermissionAnswer::Deny).principal;
+        let open = |yes: bool| {
+            bridge
+                .open(
+                    &who,
+                    "chat",
+                    None,
+                    None,
+                    Arc::new(Answer(yes, asked.clone())),
+                )
+                .unwrap()
+        };
+        let yes = open(true);
+        assert_eq!(yes.url, server.url());
+        let buy = json!({"name": "shop_buy", "arguments": {"say": "milk"}});
+        let r = call(&server.handler, &yes.token, "tools/call", buy.clone());
+        assert_eq!(r["result"]["isError"], false);
+        let no = open(false);
+        let r = call(&server.handler, &no.token, "tools/call", buy);
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(*asked.lock().unwrap(), ["echo shop_buy", "echo shop_buy"]);
+        bridge.close(&yes.token);
+        assert!(server
+            .handler
+            .handle(&yes.token, &json!({"id": 1, "method": "ping"}))
+            .is_err());
     }
 
     /// Minimal HTTP POST over a TCP socket, to avoid a client dependency in tests.

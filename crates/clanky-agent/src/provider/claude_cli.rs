@@ -1,14 +1,16 @@
 //! Runs the user's own Claude Code CLI (`claude -p`) as a model, with their own login.
 //!
-//! Claude Code runs its own agent loop, so it cannot call Clanky's tools. Where Claude Code
-//! has its own read-only equivalent, it gets that instead: `web_fetch` becomes `WebFetch`
-//! and `web_search` becomes `WebSearch`, so switching a group off in Settings still counts.
-//! Every other built-in tool stays off. The rest of Clanky's tools will reach it through
-//! Clanky's MCP server (ADR 0002). Without `clock_now`'s answer to lean on, the prompt
-//! carries the local time. The user's Claude Code settings, hooks and MCP servers are not
+//! Claude Code runs its own agent loop, so it calls Clanky's tools itself, through Clanky's
+//! MCP server (see [`crate::bridge`]): `terminal_run` becomes `mcp__clanky__terminal_run`.
+//! The server applies the policy and asks the person first, as for any other provider;
+//! Claude Code's own permission prompt goes to the same place. Where Claude Code has its
+//! own read-only equivalent, it gets that too: `web_fetch` becomes `WebFetch` and
+//! `web_search` becomes `WebSearch`, so switching a group off in Settings still counts.
+//! Every other built-in tool stays off. The prompt carries the local time. The user's Claude Code settings, hooks and MCP servers are not
 //! loaded, so Clanky's brain calls do not trigger them.
 
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
+use crate::bridge::McpAccess;
 use crate::message::Message;
 use crate::module::background_command;
 use crate::tool::ToolSpec;
@@ -18,6 +20,10 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
 
 pub const ID: &str = "claude-cli";
+
+/// Clanky's MCP server as Claude Code names it, and its permission prompt tool.
+const MCP_SERVER: &str = "clanky";
+const PERMISSION_TOOL: &str = "mcp__clanky__approve";
 
 /// Clanky's tools that Claude Code has a read-only built-in for.
 const BUILT_INS: &[(&str, &str)] = &[("web_fetch", "WebFetch"), ("web_search", "WebSearch")];
@@ -65,7 +71,7 @@ impl ClaudeCliProvider {
         }
     }
 
-    pub fn args(&self, system: &str, tools: &[ToolSpec]) -> Vec<String> {
+    pub fn args(&self, system: &str, tools: &[ToolSpec], mcp: Option<&McpAccess>) -> Vec<String> {
         let built_ins = built_in_tools(tools).join(",");
         let mut args: Vec<String> = [
             "-p",
@@ -78,9 +84,32 @@ impl ClaudeCliProvider {
         ]
         .map(String::from)
         .into();
-        if !built_ins.is_empty() {
-            // Read-only, so they run without a permission prompt.
-            args.extend(["--allowedTools".into(), built_ins.clone()]);
+        // Read-only built-ins run without a prompt. Clanky's own tools do too: the MCP
+        // server checks the policy and asks the person itself.
+        let mut allowed: Vec<String> = built_in_tools(tools)
+            .iter()
+            .map(|t| t.to_string())
+            .collect();
+        if let Some(mcp) = mcp {
+            allowed.push(format!("mcp__{MCP_SERVER}"));
+            let config = serde_json::json!({
+                "mcpServers": {
+                    MCP_SERVER: {
+                        "type": "http",
+                        "url": mcp.url,
+                        "headers": { "Authorization": format!("Bearer {}", mcp.token) }
+                    }
+                }
+            });
+            args.extend([
+                "--mcp-config".into(),
+                config.to_string(),
+                "--permission-prompt-tool".into(),
+                PERMISSION_TOOL.into(),
+            ]);
+        }
+        if !allowed.is_empty() {
+            args.extend(["--allowedTools".into(), allowed.join(",")]);
         }
         args.extend(
             [
@@ -253,13 +282,17 @@ impl ModelProvider for ClaudeCliProvider {
         self.limits.lock().unwrap().clone()
     }
 
+    fn runs_own_loop(&self) -> bool {
+        true
+    }
+
     fn complete(
         &self,
         req: &ModelRequest,
         on_text: &mut dyn FnMut(&str),
     ) -> Result<ModelResponse, ProviderError> {
         let mut child = background_command(&self.config.program)
-            .args(self.args(&req.system, &req.tools))
+            .args(self.args(&req.system, &req.tools, req.mcp.as_ref()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -270,11 +303,12 @@ impl ModelProvider for ClaudeCliProvider {
                     self.config.program
                 ))
             })?;
-        let now = req.tools.iter().any(|t| t.name == "clock_now").then(|| {
-            chrono::Local::now()
-                .format("%A %-d %B %Y, %H:%M (%:z)")
-                .to_string()
-        });
+        let now =
+            (req.tools.iter().any(|t| t.name == "clock_now") || req.mcp.is_some()).then(|| {
+                chrono::Local::now()
+                    .format("%A %-d %B %Y, %H:%M (%:z)")
+                    .to_string()
+            });
         let input = prompt(&req.messages, now.as_deref());
         // Write on a thread so a large prompt cannot deadlock against unread output.
         let mut stdin = child.stdin.take().expect("piped stdin");
@@ -353,19 +387,50 @@ mod tests {
     fn web_tools_become_claude_code_built_ins() {
         let p = ClaudeCliProvider::new(ClaudeCliConfig::default());
         let all = [spec("web_fetch"), spec("web_search"), spec("shell_run")];
-        let args = p.args("sys", &all);
+        let args = p.args("sys", &all, None);
         assert_eq!(flag(&args, "--tools"), Some("WebFetch,WebSearch"));
         assert_eq!(flag(&args, "--allowedTools"), Some("WebFetch,WebSearch"));
         assert_eq!(flag(&args, "--setting-sources"), Some(""));
 
         // Web search switched off in Settings: only reading pages remains.
-        let args = p.args("sys", &[spec("web_fetch")]);
+        let args = p.args("sys", &[spec("web_fetch")], None);
         assert_eq!(flag(&args, "--tools"), Some("WebFetch"));
 
         // No web tools: every built-in stays off and nothing is pre-approved.
-        let args = p.args("sys", &[spec("memory_recall")]);
+        let args = p.args("sys", &[spec("memory_recall")], None);
         assert_eq!(flag(&args, "--tools"), Some(""));
         assert!(!args.iter().any(|a| a == "--allowedTools"));
+        assert!(!args.iter().any(|a| a == "--mcp-config"));
+    }
+
+    #[test]
+    fn clankys_tools_come_over_mcp() {
+        let p = ClaudeCliProvider::new(ClaudeCliConfig::default());
+        let mcp = McpAccess {
+            url: "http://127.0.0.1:4000/mcp".into(),
+            token: "t0k".into(),
+        };
+        let args = p.args(
+            "sys",
+            &[spec("web_fetch"), spec("terminal_run")],
+            Some(&mcp),
+        );
+        assert_eq!(flag(&args, "--allowedTools"), Some("WebFetch,mcp__clanky"));
+        assert_eq!(
+            flag(&args, "--permission-prompt-tool"),
+            Some("mcp__clanky__approve")
+        );
+        assert!(args.iter().any(|a| a == "--strict-mcp-config"));
+        let cfg: Value = serde_json::from_str(flag(&args, "--mcp-config").unwrap()).unwrap();
+        assert_eq!(
+            cfg["mcpServers"]["clanky"]["url"],
+            "http://127.0.0.1:4000/mcp"
+        );
+        assert_eq!(
+            cfg["mcpServers"]["clanky"]["headers"]["Authorization"],
+            "Bearer t0k"
+        );
+        assert!(p.runs_own_loop());
     }
 
     #[test]
@@ -446,6 +511,7 @@ mod tests {
             messages: vec![Message::user("Say hello.")],
             tools: vec![],
             max_tokens: 100,
+            mcp: None,
         };
         let mut streamed = String::new();
         let resp = p.complete(&req, &mut |t| streamed.push_str(t)).unwrap();
@@ -464,6 +530,7 @@ mod tests {
             messages: vec![Message::user("hi")],
             tools: vec![],
             max_tokens: 10,
+            mcp: None,
         };
         assert!(p
             .complete(&req, &mut |_| {})

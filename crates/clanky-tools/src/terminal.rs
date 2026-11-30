@@ -69,6 +69,8 @@ struct Session {
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// Only Unix tells which process is in the foreground; see `program_running`.
+    #[cfg_attr(not(unix), allow(dead_code))]
     shell_pid: Option<u32>,
     /// Raw output for replay.
     scrollback: Mutex<Vec<u8>>,

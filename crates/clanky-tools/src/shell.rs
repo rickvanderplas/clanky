@@ -61,9 +61,11 @@ fn kill_tree(child: &mut std::process::Child) {
             .stderr(Stdio::null())
             .status();
     } else {
-        // The shell leads its own process group, so this reaches its children too.
+        // The shell leads its own process group, so this reaches its children too. The `--`
+        // matters: without it some versions of kill read `-<pid>` as an option and signal
+        // their own process group instead.
         let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{pid}")])
+            .args(["-s", "KILL", "--", &format!("-{pid}")])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();

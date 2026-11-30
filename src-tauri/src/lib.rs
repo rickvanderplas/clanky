@@ -8,6 +8,7 @@ mod overlay;
 mod projects;
 mod settings_window;
 mod sync;
+mod terminal_window;
 mod tray;
 mod workspace_window;
 
@@ -120,6 +121,7 @@ pub fn run() {
             let kernel = build_kernel(app)?;
             bridge::forward_events(app.handle(), &kernel);
             assistant::install(app.handle(), &kernel);
+            terminal_window::install(app.handle(), &kernel);
             bridge::forward_code_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
             let sync = sync::SyncService::start(app.handle(), &kernel);
@@ -208,6 +210,16 @@ pub fn run() {
             projects::project_chat_lines,
             projects::project_chat_send,
             bridge::workspace_open,
+            terminal_window::terminal_open,
+            terminal_window::terminal_tabs,
+            terminal_window::terminal_new,
+            terminal_window::terminal_input,
+            terminal_window::terminal_resize,
+            terminal_window::terminal_snapshot,
+            terminal_window::terminal_rename,
+            terminal_window::terminal_set_clanky,
+            terminal_window::terminal_interrupt,
+            terminal_window::terminal_close,
             bridge::code_overview,
             bridge::code_events,
             bridge::code_diff,
@@ -239,5 +251,9 @@ pub fn run() {
     // so it can't go in `setup`.
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-    app.run(|_, _| {});
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            terminal_window::shutdown(app);
+        }
+    });
 }

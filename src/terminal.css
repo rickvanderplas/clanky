@@ -1,0 +1,381 @@
+/* The shared terminal window. Same glass frame as the workspace; see the "Shared terminal"
+ * design board and docs/BRAND.md. */
+@import "@xterm/xterm/css/xterm.css";
+@import "./tokens.css";
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  color: var(--cream);
+}
+
+html[data-glass="solid"] body {
+  background: var(--anthracite);
+}
+
+html[data-glass="native"] body {
+  background:
+    radial-gradient(80% 70% at 100% 100%, var(--glass-copper), rgba(198, 123, 75, 0) 70%),
+    var(--glass-tint);
+  text-shadow: 0 1px 2px rgba(10, 8, 7, 0.35);
+}
+
+html[data-glass="native"] :is(button, input, code, .xterm) {
+  text-shadow: none;
+}
+
+.window {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border: 1px solid rgba(214, 140, 96, 0.6);
+  box-shadow: var(--glass-edge);
+}
+
+html[data-glass="native"] .window {
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(90% 45% at 12% -8%, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 60%),
+    radial-gradient(70% 70% at 100% 105%, rgba(198, 123, 75, 0.26), rgba(198, 123, 75, 0) 65%);
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--copper-light);
+  outline-offset: 2px;
+}
+
+/* --- Title bar --- */
+
+.titlebar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding-left: 18px;
+  background: rgba(18, 14, 12, 0.32);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.title-name {
+  font-family: "Young Serif", serif;
+  font-size: 15px;
+  color: var(--copper-light);
+}
+
+.title-page {
+  font-size: 14px;
+}
+
+.title-space {
+  flex-grow: 1;
+  align-self: stretch;
+}
+
+.win-btn {
+  width: 46px;
+  height: 40px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.win-btn:hover {
+  background: #3a312c;
+  color: var(--cream);
+}
+
+.win-close:hover {
+  background: #b5432e;
+  color: #fff;
+}
+
+/* --- Tabs --- */
+
+.tabstrip {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 8px 12px 0;
+  background: rgba(18, 14, 12, 0.32);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ttab {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 220px;
+  padding: 0 6px 0 14px;
+  box-sizing: border-box;
+  border-radius: 8px 8px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ttab:hover {
+  background: rgba(18, 14, 12, 0.22);
+  color: var(--cream);
+}
+
+.ttab.on {
+  background: rgba(18, 14, 12, 0.55);
+  color: var(--cream);
+}
+
+.ttab.exited .ttab-name {
+  color: var(--placeholder);
+  font-style: italic;
+}
+
+.ttab-name {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ttab-rename {
+  width: 130px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--copper);
+  border-radius: 5px;
+  background: var(--anthracite-deep);
+  color: var(--cream);
+  font: inherit;
+}
+
+.ttab-x {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--placeholder);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.ttab-x:hover {
+  background: var(--hover);
+  color: var(--cream);
+}
+
+.add-tab {
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  margin: 0 0 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.add-tab:hover {
+  background: #3a312c;
+  color: var(--cream);
+}
+
+/* Clanky's mark: a small copper gear that turns while he runs something. */
+.gear {
+  flex-shrink: 0;
+  color: var(--copper-light);
+}
+
+.gear.turn {
+  animation: turn 2.4s linear infinite;
+  transform-origin: 50% 50%;
+}
+
+@keyframes turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.lock {
+  flex-shrink: 0;
+  color: var(--placeholder);
+}
+
+/* --- Screens --- */
+
+.screens {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: rgba(18, 14, 12, 0.55);
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  padding: 12px 6px 6px 16px;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.screen .xterm {
+  height: 100%;
+}
+
+.screen .xterm-viewport {
+  background: transparent !important;
+}
+
+.screen .xterm-viewport::-webkit-scrollbar {
+  width: 10px;
+}
+
+.screen .xterm-viewport::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 6px;
+  background: var(--line-strong) padding-box;
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* The "Clanky" label at the end of a line he typed. xterm.js places decorations itself;
+ * this keeps the label at the right edge. */
+.by-clanky {
+  left: auto !important;
+  right: 14px;
+  width: auto !important;
+  text-align: right;
+  font: 500 12px "Schibsted Grotesk", system-ui, sans-serif;
+  color: #c9926b;
+  pointer-events: none;
+}
+
+/* --- Status bar --- */
+
+.statusbar {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 44px;
+  padding: 6px 12px 6px 18px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--line);
+  background: rgba(18, 14, 12, 0.32);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.status-cwd {
+  color: var(--cream);
+}
+
+.status-space {
+  flex-grow: 1;
+}
+
+.status-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--cream);
+}
+
+.status-run[hidden],
+.stop[hidden] {
+  display: none;
+}
+
+.run-cmd {
+  font: 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--copper-light);
+  overflow-wrap: anywhere;
+}
+
+.btn-outline {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cream);
+  font: 500 13px "Schibsted Grotesk", system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.btn-outline:hover {
+  background: #3a312c;
+  border-color: var(--copper);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gear.turn {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html[data-glass="native"] body {
+    background: var(--anthracite);
+  }
+}

@@ -234,6 +234,7 @@ async function boot() {
   const spriteMenu = (): MenuEntry[] => [
     { label: bubble.isOpen && bubble.isChat ? "Close chat" : "Talk to Clanky", key: "Enter", run: () => (bubble.isOpen && bubble.isChat ? close() : open(nudging !== 0)) },
     { label: "Open workspace", run: () => api.openWorkspace() },
+    { label: "Open terminal", run: () => api.openTerminal() },
     "-",
     { label: "Stay on top", checked: prefs?.stay_on_top ?? true, run: () => prefs && api.setPrefs({ ...prefs, stay_on_top: !prefs.stay_on_top }).then(applyPrefs) },
     {

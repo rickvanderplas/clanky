@@ -260,7 +260,42 @@ export interface CodeOverview {
   agents: { id: string; name: string; available: boolean }[];
 }
 
+export type SyncStatus =
+  | { state: "not_connected" }
+  | { state: "syncing" }
+  | { state: "up_to_date"; at: number }
+  | { state: "offline"; since: number }
+  | { state: "error"; why: string }
+  | { state: "revoked" };
+
+export interface SyncView {
+  connected: boolean;
+  address: string;
+  server_name: string;
+  device_name: string;
+  status: SyncStatus;
+}
+
+export interface SyncDevice {
+  id: string;
+  name: string;
+  last_seen: number;
+  this_device: boolean;
+}
+
 export const api = {
+  syncView: () => invoke<SyncView>("sync_view"),
+  syncConnect: (address: string, code: string) => invoke<SyncView>("sync_connect", { address, code }),
+  syncNow: () => invoke<void>("sync_now"),
+  syncDisconnect: () => invoke<void>("sync_disconnect"),
+  syncDevices: () => invoke<SyncDevice[]>("sync_devices"),
+  /** A one-time code for pairing another device. */
+  syncNewCode: () => invoke<string>("sync_new_code"),
+  syncRevoke: (device: string) => invoke<void>("sync_revoke", { device }),
+  syncRename: (name: string) => invoke<void>("sync_rename", { name }),
+  onSyncStatus: (cb: (view: SyncView) => void): Promise<UnlistenFn> => listen<SyncView>("sync-status", (e) => cb(e.payload)),
+  /** Changes arrived from another device. */
+  onSyncChanged: (cb: () => void): Promise<UnlistenFn> => listen<number>("sync-changed", () => cb()),
   appInfo: () => invoke<AppInfo>("app_info"),
   /** Opens an http, https or mailto link in the system's default app. */
   openLink: (url: string) => invoke<void>("open_link", { url }),

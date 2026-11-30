@@ -1643,6 +1643,22 @@ async function boot() {
   });
   window.addEventListener("beforeunload", () => void commitDelete());
 
+  // Another device changed something: reload, unless the user is typing here.
+  void api.onSyncChanged(async () => {
+    const el = document.activeElement;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return;
+    await loadProjects().catch(() => {});
+    if (current && !projects.some((x) => x.id === current?.id)) current = null;
+    if (current) {
+      try {
+        current = await api.project(current.id);
+      } catch {
+        /* keep what is shown */
+      }
+    }
+    await render();
+  });
+
   await loadProjects().catch((e) => (error = `Couldn't load projects: ${String(e)}`));
   const first = projects.find((x) => !x.archived);
   if (first) await open(first.id);

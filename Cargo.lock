@@ -592,6 +592,8 @@ dependencies = [
  "clanky-agent",
  "clanky-code",
  "clanky-core",
+ "clanky-sync",
+ "keyring",
  "objc2-app-kit",
  "serde",
  "serde_json",

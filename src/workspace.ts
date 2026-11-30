@@ -588,6 +588,29 @@ function renderReview(): void {
     actions.append(button("Stop", "btn-outline", () => void act(() => api.codeCancel(task.id))));
   } else if (task.state === "accepted") {
     actions.append(el("span", { class: "result" }, `Committed on ${task.branch ?? "its branch"}`));
+    if (task.pull_request) {
+      const url = task.pull_request;
+      const number = url.split("/").pop();
+      const link = el("a", { href: url, class: "result" }, `Pull request #${number}`);
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        void api.githubOpen(url).catch((err) => ((page.error = String(err)), render()));
+      });
+      actions.append(link);
+    } else if (openingPr === task.id) {
+      actions.append(el("span", { class: "result", role: "status" }, "Pushing and opening…"));
+    } else {
+      actions.append(
+        button("Open pull request", "btn-copper", () => {
+          openingPr = task.id;
+          render();
+          void act(() => api.codeOpenPr(task.id)).finally(() => {
+            openingPr = null;
+            render();
+          });
+        }),
+      );
+    }
   } else if (task.state === "rejected") {
     actions.append(el("span", { class: "result" }, "Thrown away"));
   }
@@ -906,6 +929,9 @@ function renderComposer(): void {
 }
 
 // --- actions ---
+
+/** The task whose pull request is being opened. */
+let openingPr: number | null = null;
 
 async function act(fn: () => Promise<unknown>): Promise<void> {
   page.error = null;

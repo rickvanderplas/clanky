@@ -1,0 +1,14 @@
+[package]
+name = "clanky-github"
+description = "Clanky's GitHub account: sign-in with the Clanky GitHub App (device flow), repositories and pull requests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clanky-core.workspace = true
+clanky-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "2", features = ["json"] }

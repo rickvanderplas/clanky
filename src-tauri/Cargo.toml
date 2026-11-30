@@ -19,6 +19,7 @@ clanky-agent.workspace = true
 clanky-tools.workspace = true
 clanky-code.workspace = true
 clanky-sync.workspace = true
+clanky-github.workspace = true
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 serde.workspace = true
 serde_json.workspace = true

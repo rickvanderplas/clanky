@@ -139,7 +139,14 @@ export interface ConnectionsView {
   active: Exclude<ProviderChoice, "auto"> | null;
   /** Why no provider is in use. */
   problem: string | null;
-  claude_cli: { installed: boolean; logged_in: boolean | null };
+  claude_cli: {
+    installed: boolean;
+    logged_in: boolean | null;
+    /** `--model`: an alias such as "opus" or a full model id; empty uses the CLI default. */
+    model: string;
+    /** `--effort`; empty uses the CLI default. */
+    effort: "" | "low" | "medium" | "high" | "xhigh" | "max";
+  };
   anthropic: { key_saved: boolean; key_from_env: boolean; model: string };
   local: { base_url: string; model: string };
 }
@@ -149,6 +156,8 @@ export interface ConnectionsUpdate {
   anthropic_model?: string;
   local_base_url?: string;
   local_model?: string;
+  claude_cli_model?: string;
+  claude_cli_effort?: ConnectionsView["claude_cli"]["effort"];
 }
 
 // --- coding workspace (crates/clanky-code) ---

@@ -89,6 +89,8 @@ export interface Preferences {
   stay_on_top: boolean;
   /** Off: Clanky runs from the tray and his windows, not on the desktop. */
   show_on_desktop: boolean;
+  /** Global shortcut that shows or hides Clanky. null is the default, "" is off. */
+  overlay_shortcut: string | null;
   placement: Placement;
   anchor: { x: number; y: number } | null;
   /** Percent, 75 to 150. */
@@ -387,6 +389,9 @@ export const api = {
   prefs: () => invoke<Preferences>("prefs_get"),
   /** Saves and returns what was stored (out-of-range values corrected). */
   setPrefs: (prefs: Preferences) => invoke<Preferences>("prefs_set", { prefs }),
+  shortcut: () => invoke<{ current: string; default: string }>("shortcut_view"),
+  /** null restores the default, "" turns the shortcut off. */
+  setShortcut: (shortcut: string | null) => invoke<Preferences>("shortcut_set", { shortcut }),
   onPrefs: (cb: (prefs: Preferences) => void): Promise<UnlistenFn> =>
     listen<Preferences>("prefs:changed", (e) => cb(e.payload)),
   openSettings: () => invoke<void>("settings_open"),

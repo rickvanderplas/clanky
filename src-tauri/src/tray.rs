@@ -51,7 +51,8 @@ pub fn set_shown(app: &AppHandle, shown: bool) {
     }
 }
 
-fn shown(app: &AppHandle) -> bool {
+/// Whether Clanky is on the desktop.
+pub fn shown(app: &AppHandle) -> bool {
     app.state::<AppState>()
         .kernel
         .lock()

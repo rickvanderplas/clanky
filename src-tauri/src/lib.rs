@@ -8,6 +8,7 @@ mod history_window;
 mod overlay;
 mod projects;
 mod settings_window;
+mod shortcut;
 mod sync;
 mod terminal_window;
 mod tray;
@@ -96,6 +97,7 @@ pub(crate) fn apply_preferences(
         }
     }
     tray::sync(app, prefs);
+    shortcut::apply(app, previous, prefs);
     let autostart = app.autolaunch();
     if autostart.is_enabled().ok() != Some(prefs.start_at_login) {
         let result = if prefs.start_at_login {
@@ -120,6 +122,7 @@ pub fn run() {
             None,
         ))
         .plugin(tauri_plugin_notification::init())
+        .plugin(shortcut::plugin())
         .register_uri_scheme_protocol("artifact", |ctx, request| {
             projects::artifact_protocol(ctx.app_handle(), &request)
         })
@@ -176,6 +179,8 @@ pub fn run() {
             bridge::prefs_get,
             bridge::prefs_set,
             bridge::settings_open,
+            shortcut::shortcut_view,
+            shortcut::shortcut_set,
             bridge::settings_glass,
             bridge::presence_activity,
             bridge::presence_greet,

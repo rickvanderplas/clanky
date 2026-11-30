@@ -448,6 +448,11 @@ h1 {
   border-color: var(--copper-light);
 }
 
+.btn.keycap {
+  min-width: 120px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- Usage --- */
 
 .usage-section {

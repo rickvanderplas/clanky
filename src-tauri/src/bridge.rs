@@ -303,7 +303,7 @@ pub fn forward_code_events(app: &AppHandle, kernel: &Kernel) {
 }
 
 /// The person at this desktop.
-fn desktop_principal(state: &State<AppState>) -> Result<Principal, String> {
+pub(crate) fn desktop_principal(state: &State<AppState>) -> Result<Principal, String> {
     Ok(service::<Directory>(state)?.resolve("desktop", None))
 }
 

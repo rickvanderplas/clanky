@@ -1,5 +1,5 @@
-//! The projects window and its commands: projects, project memory, sources, artifacts,
-//! threads and the project chat (ADR 0003). Every command acts as the local desktop user;
+//! The workspace's project commands: projects, project memory, sources, artifacts,
+//! threads and the project chat (ADR 0003). The window itself is `workspace_window`. Every command acts as the local desktop user;
 //! the services in `clanky-agent` check what that person may see and change.
 
 use crate::AppState;
@@ -12,55 +12,9 @@ use clanky_agent::{
 };
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
-
-pub const LABEL: &str = "projects";
-
-/// Opens the projects window, or brings it to the front.
-pub fn open(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(win) = app.get_webview_window(LABEL) {
-        let _ = win.unminimize();
-        win.show()?;
-        return win.set_focus();
-    }
-    let glass_possible = cfg!(any(target_os = "windows", target_os = "macos"));
-    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("projects.html".into()))
-        .title("Clanky projects")
-        .inner_size(1180.0, 760.0)
-        .min_inner_size(720.0, 520.0)
-        .decorations(false)
-        .transparent(glass_possible)
-        .shadow(true)
-        .visible(false)
-        .center()
-        .build()?;
-    NATIVE_GLASS.store(
-        glass_possible && crate::settings_window::apply_glass(&win),
-        Ordering::Relaxed,
-    );
-    // The page shows the window once it has set its glass mode; show it anyway if the
-    // page fails to load.
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        let _ = win.show();
-    });
-    Ok(())
-}
-
-static NATIVE_GLASS: AtomicBool = AtomicBool::new(false);
-
-/// "native" when the OS draws the glass behind the window, otherwise "solid".
-#[tauri::command]
-pub fn projects_glass() -> &'static str {
-    if NATIVE_GLASS.load(Ordering::Relaxed) {
-        "native"
-    } else {
-        "solid"
-    }
-}
+use tauri::{AppHandle, Manager, State};
 
 fn service<T: Send + Sync + 'static>(state: &State<AppState>) -> Result<Arc<T>, String> {
     state
@@ -198,6 +152,16 @@ fn runner_label(t: &Thread) -> String {
 
 fn source_view(s: &Source) -> SourceView {
     let (kind, path) = match s {
+        Source::Repo {
+            path,
+            remote: Some(remote),
+        } if remote.starts_with("github.com/") => {
+            return SourceView {
+                kind: "GitHub repository",
+                name: remote.trim_start_matches("github.com/").to_string(),
+                path: path.display().to_string(),
+            }
+        }
         Source::Repo { path, .. } => ("Repository", path),
         Source::Folder { path } => ("Folder", path),
         Source::File { path } => ("File", path),
@@ -228,9 +192,10 @@ fn memory_view(m: Memory) -> MemoryView {
     }
 }
 
+/// Projects live in the workspace; this opens it.
 #[tauri::command]
 pub async fn projects_open(app: AppHandle) -> Result<(), String> {
-    open(&app).map_err(|e| e.to_string())
+    crate::workspace_window::open(&app).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -381,6 +346,15 @@ pub fn project_update(
     Ok(())
 }
 
+/// [`parse_source`], plus "github": `owner/name`, cloned into `~/code/<name>`.
+fn source_from(state: &State<'_, AppState>, kind: &str, text: &str) -> Result<Source, String> {
+    if kind == "github" {
+        crate::github::clone_source(state, text)
+    } else {
+        parse_source(kind, text)
+    }
+}
+
 /// A source from the settings form. `kind` is "repo", "folder", "file", "web", or
 /// "local": a folder on this device, linked as a repository when it is a git checkout.
 fn parse_source(kind: &str, text: &str) -> Result<Source, String> {
@@ -516,9 +490,10 @@ pub fn project_settings(state: State<AppState>, id: u64) -> Result<ProjectSettin
 
 /// Puts a source at `index`: in place of the one there (`replace`), or before it, which
 /// is how a removal is undone.
+/// Async: a GitHub repository is cloned first.
 #[tauri::command]
-pub fn project_put_source(
-    state: State<AppState>,
+pub async fn project_put_source(
+    state: State<'_, AppState>,
     id: u64,
     index: usize,
     kind: String,
@@ -526,7 +501,7 @@ pub fn project_put_source(
     replace: bool,
 ) -> Result<(), String> {
     let who = me(&state)?;
-    let source = parse_source(&kind, &path)?;
+    let source = source_from(&state, &kind, &path)?;
     service::<ProjectService>(&state)?
         .put_source(&who, ProjectId(id), index, source, replace)
         .map(|_| ())
@@ -577,16 +552,16 @@ pub fn project_delete(state: State<AppState>, id: u64) -> Result<(), String> {
     delete_project(&state, &who, ProjectId(id))
 }
 
-/// `kind` is "repo", "folder" or "file".
+/// `kind` is "repo", "folder", "file", "local", "web" or "github": clones the repository into `~/code/<name>` first. Async: a clone takes a while.
 #[tauri::command]
-pub fn project_add_source(
-    state: State<AppState>,
+pub async fn project_add_source(
+    state: State<'_, AppState>,
     id: u64,
     kind: String,
     path: String,
 ) -> Result<(), String> {
     let who = me(&state)?;
-    let source = parse_source(&kind, &path)?;
+    let source = source_from(&state, &kind, &path)?;
     service::<ProjectService>(&state)?
         .add_source(&who, ProjectId(id), source)
         .map(|_| ())

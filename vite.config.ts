@@ -11,7 +11,7 @@ export default defineConfig({
     emptyOutDir: true,
     // One page per window.
     rollupOptions: {
-      input: { main: "index.html", settings: "settings.html", projects: "projects.html", workspace: "workspace.html", terminal: "terminal.html" },
+      input: { main: "index.html", settings: "settings.html", workspace: "workspace.html", terminal: "terminal.html" },
     },
   },
 });

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/clanky-core", "crates/clanky-agent", "crates/clanky-tools", "crates/clanky-code", "crates/clanky-sync", "crates/clanky-server", "src-tauri"]
+members = ["crates/clanky-core", "crates/clanky-agent", "crates/clanky-tools", "crates/clanky-code", "crates/clanky-sync", "crates/clanky-github", "crates/clanky-server", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,5 +14,6 @@ clanky-agent = { path = "crates/clanky-agent" }
 clanky-tools = { path = "crates/clanky-tools" }
 clanky-code = { path = "crates/clanky-code" }
 clanky-sync = { path = "crates/clanky-sync" }
+clanky-github = { path = "crates/clanky-github" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

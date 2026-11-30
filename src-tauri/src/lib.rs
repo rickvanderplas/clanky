@@ -3,6 +3,7 @@
 
 mod assistant;
 mod bridge;
+mod github;
 mod overlay;
 mod projects;
 mod settings_window;
@@ -19,6 +20,7 @@ use clanky_core::preferences::{Preferences, PreferencesModule, PreferencesServic
 use clanky_core::presence::PresenceModule;
 use clanky_core::status::StatusModule;
 use clanky_core::{FileStore, Kernel};
+use clanky_github::GitHubModule;
 use clanky_tools::ToolsModule;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
@@ -54,6 +56,7 @@ fn build_kernel(app: &tauri::App) -> Result<Kernel, Box<dyn std::error::Error>> 
     kernel.register(ToolsModule::new())?;
     let worktrees = app.path().app_data_dir()?.join("worktrees");
     kernel.register(CodeModule::new(worktrees))?;
+    kernel.register(GitHubModule::new())?;
     kernel.start()?;
 
     for m in kernel.list() {
@@ -177,7 +180,6 @@ pub fn run() {
             bridge::usage_summary,
             bridge::usage_report,
             projects::projects_open,
-            projects::projects_glass,
             projects::projects_list,
             projects::project_create,
             projects::project_view,
@@ -234,6 +236,13 @@ pub fn run() {
             bridge::code_accept,
             bridge::code_reject,
             bridge::code_undo,
+            github::github_view,
+            github::github_sign_in,
+            github::github_cancel,
+            github::github_set_token,
+            github::github_sign_out,
+            github::github_open,
+            github::code_open_pr,
         ])
         .build(tauri::generate_context!())
         .expect("failed to start Clanky");

@@ -1,19 +1,35 @@
 //! Runs the user's own Claude Code CLI (`claude -p`) as a model, with their own login.
 //!
-//! Claude Code runs its own agent loop, so this provider is text-only for now: built-in
-//! tools are switched off and Clanky's tools are not offered. They will reach it through
-//! Clanky's MCP server (ADR 0002). The user's Claude Code settings, hooks and MCP servers
-//! are not loaded, so Clanky's brain calls do not trigger them.
+//! Claude Code runs its own agent loop, so it cannot call Clanky's tools. Where Claude Code
+//! has its own read-only equivalent, it gets that instead: `web_fetch` becomes `WebFetch`
+//! and `web_search` becomes `WebSearch`, so switching a group off in Settings still counts.
+//! Every other built-in tool stays off. The rest of Clanky's tools will reach it through
+//! Clanky's MCP server (ADR 0002). Without `clock_now`'s answer to lean on, the prompt
+//! carries the local time. The user's Claude Code settings, hooks and MCP servers are not
+//! loaded, so Clanky's brain calls do not trigger them.
 
 use super::{ModelProvider, ModelRequest, ModelResponse, ProviderError};
 use crate::message::Message;
 use crate::module::background_command;
+use crate::tool::ToolSpec;
 use crate::usage::{LimitWindow, PlanLimits, Usage};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
 
 pub const ID: &str = "claude-cli";
+
+/// Clanky's tools that Claude Code has a read-only built-in for.
+const BUILT_INS: &[(&str, &str)] = &[("web_fetch", "WebFetch"), ("web_search", "WebSearch")];
+
+/// Claude Code's built-in tools for the tools this speaker may use.
+pub fn built_in_tools(tools: &[ToolSpec]) -> Vec<&'static str> {
+    BUILT_INS
+        .iter()
+        .filter(|(ours, _)| tools.iter().any(|t| t.name == *ours))
+        .map(|(_, theirs)| *theirs)
+        .collect()
+}
 
 #[derive(Debug, Clone)]
 pub struct ClaudeCliConfig {
@@ -49,7 +65,8 @@ impl ClaudeCliProvider {
         }
     }
 
-    pub fn args(&self, system: &str) -> Vec<String> {
+    pub fn args(&self, system: &str, tools: &[ToolSpec]) -> Vec<String> {
+        let built_ins = built_in_tools(tools).join(",");
         let mut args: Vec<String> = [
             "-p",
             "--output-format",
@@ -57,14 +74,23 @@ impl ClaudeCliProvider {
             "--verbose",
             "--include-partial-messages",
             "--tools",
-            "",
-            "--no-session-persistence",
-            "--strict-mcp-config",
-            "--setting-sources",
-            "",
+            &built_ins,
         ]
         .map(String::from)
         .into();
+        if !built_ins.is_empty() {
+            // Read-only, so they run without a permission prompt.
+            args.extend(["--allowedTools".into(), built_ins.clone()]);
+        }
+        args.extend(
+            [
+                "--no-session-persistence",
+                "--strict-mcp-config",
+                "--setting-sources",
+                "",
+            ]
+            .map(String::from),
+        );
         if !system.is_empty() {
             args.extend(["--system-prompt".into(), system.into()]);
         }
@@ -79,8 +105,8 @@ impl ClaudeCliProvider {
 }
 
 /// Renders the conversation as one prompt: earlier turns as a transcript, then the
-/// latest user message.
-pub fn prompt(messages: &[Message]) -> String {
+/// latest user message, preceded by the local time when given.
+pub fn prompt(messages: &[Message], now: Option<&str>) -> String {
     let last_user = messages
         .iter()
         .rposition(|m| matches!(m, Message::User { .. }));
@@ -107,6 +133,9 @@ pub fn prompt(messages: &[Message]) -> String {
             out.push_str(c);
             out.push_str("\n\n");
         }
+        if let Some(now) = now {
+            out.push_str(&format!("Local time: {now}\n\n"));
+        }
         out.push_str(text);
     }
     out
@@ -127,6 +156,8 @@ pub fn read_stream_with(
     on_limits: &mut dyn FnMut(PlanLimits),
 ) -> Result<ModelResponse, ProviderError> {
     let mut streamed = String::new();
+    // A new message after a tool call starts a new paragraph.
+    let mut new_message = false;
     for line in reader.lines() {
         let line = line.map_err(|e| ProviderError(format!("claude output interrupted: {e}")))?;
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -136,11 +167,21 @@ pub fn read_stream_with(
             Some("stream_event") => {
                 let ev = &v["event"];
                 // Only top-level text; nested agents carry a parent tool use id.
-                if v["parent_tool_use_id"].is_null()
-                    && ev["type"] == "content_block_delta"
-                    && ev["delta"]["type"] == "text_delta"
+                if !v["parent_tool_use_id"].is_null() {
+                    continue;
+                }
+                if ev["type"] == "message_start" {
+                    new_message = !streamed.is_empty();
+                } else if ev["type"] == "content_block_delta" && ev["delta"]["type"] == "text_delta"
                 {
                     let t = ev["delta"]["text"].as_str().unwrap_or_default();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    if std::mem::take(&mut new_message) {
+                        streamed.push_str("\n\n");
+                        on_text("\n\n");
+                    }
                     streamed.push_str(t);
                     on_text(t);
                 }
@@ -155,8 +196,9 @@ pub fn read_stream_with(
                 if v["is_error"].as_bool().unwrap_or(false) {
                     return Err(ProviderError(format!("Claude Code: {text}")));
                 }
+                // The result holds only the last message; what was streamed holds all.
                 return Ok(ModelResponse {
-                    text: if text.is_empty() { streamed } else { text },
+                    text: if streamed.is_empty() { text } else { streamed },
                     usage: Some(usage(&v)),
                     ..ModelResponse::default()
                 });
@@ -207,10 +249,6 @@ impl ModelProvider for ClaudeCliProvider {
         ID
     }
 
-    fn supports_tools(&self) -> bool {
-        false
-    }
-
     fn plan_limits(&self) -> Option<PlanLimits> {
         self.limits.lock().unwrap().clone()
     }
@@ -221,7 +259,7 @@ impl ModelProvider for ClaudeCliProvider {
         on_text: &mut dyn FnMut(&str),
     ) -> Result<ModelResponse, ProviderError> {
         let mut child = background_command(&self.config.program)
-            .args(self.args(&req.system))
+            .args(self.args(&req.system, &req.tools))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -232,7 +270,12 @@ impl ModelProvider for ClaudeCliProvider {
                     self.config.program
                 ))
             })?;
-        let input = prompt(&req.messages);
+        let now = req.tools.iter().any(|t| t.name == "clock_now").then(|| {
+            chrono::Local::now()
+                .format("%A %-d %B %Y, %H:%M (%:z)")
+                .to_string()
+        });
+        let input = prompt(&req.messages, now.as_deref());
         // Write on a thread so a large prompt cannot deadlock against unread output.
         let mut stdin = child.stdin.take().expect("piped stdin");
         let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
@@ -279,10 +322,70 @@ mod tests {
                 context: Some("Saved memories: oat milk".into()),
             },
         ];
-        let p = prompt(&messages);
+        let p = prompt(&messages, None);
         assert!(p.starts_with("<conversation_so_far>\n[User]\nHi\n\n[Clanky]\nHello!"));
         assert!(p.ends_with("Saved memories: oat milk\n\nWhat milk?"));
-        assert_eq!(prompt(&[Message::user("Solo")]), "Solo");
+        assert_eq!(prompt(&[Message::user("Solo")], None), "Solo");
+        assert_eq!(
+            prompt(
+                &[Message::user("Weather?")],
+                Some("Monday 30 November 2026, 20:48")
+            ),
+            "Local time: Monday 30 November 2026, 20:48\n\nWeather?"
+        );
+    }
+
+    fn spec(name: &str) -> ToolSpec {
+        ToolSpec {
+            name: name.into(),
+            description: String::new(),
+            input_schema: serde_json::json!({"type": "object"}),
+            effect: crate::tool::Effect::Read,
+        }
+    }
+
+    fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+        let i = args.iter().position(|a| a == name)?;
+        args.get(i + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn web_tools_become_claude_code_built_ins() {
+        let p = ClaudeCliProvider::new(ClaudeCliConfig::default());
+        let all = [spec("web_fetch"), spec("web_search"), spec("shell_run")];
+        let args = p.args("sys", &all);
+        assert_eq!(flag(&args, "--tools"), Some("WebFetch,WebSearch"));
+        assert_eq!(flag(&args, "--allowedTools"), Some("WebFetch,WebSearch"));
+        assert_eq!(flag(&args, "--setting-sources"), Some(""));
+
+        // Web search switched off in Settings: only reading pages remains.
+        let args = p.args("sys", &[spec("web_fetch")]);
+        assert_eq!(flag(&args, "--tools"), Some("WebFetch"));
+
+        // No web tools: every built-in stays off and nothing is pre-approved.
+        let args = p.args("sys", &[spec("memory_recall")]);
+        assert_eq!(flag(&args, "--tools"), Some(""));
+        assert!(!args.iter().any(|a| a == "--allowedTools"));
+    }
+
+    #[test]
+    fn text_around_a_tool_call_becomes_paragraphs() {
+        let delta = |t: &str| {
+            format!("{{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"event\":{{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"{t}\"}}}}}}\n")
+        };
+        let start = "{\"type\":\"stream_event\",\"parent_tool_use_id\":null,\"event\":{\"type\":\"message_start\"}}\n";
+        let out = [
+            start.to_string(),
+            delta("Let me look."),
+            start.to_string(),
+            delta("Rain tomorrow."),
+            "{\"type\":\"result\",\"is_error\":false,\"result\":\"Rain tomorrow.\"}\n".into(),
+        ]
+        .concat();
+        let mut streamed = String::new();
+        let resp = read_stream(out.as_bytes(), &mut |t| streamed.push_str(t)).unwrap();
+        assert_eq!(streamed, "Let me look.\n\nRain tomorrow.");
+        assert_eq!(resp.text, streamed);
     }
 
     #[test]

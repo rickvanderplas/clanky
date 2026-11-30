@@ -252,6 +252,17 @@ export interface TaskInfo {
   worktree: string | null;
   session: string | null;
   waiting: PermissionRequest[];
+  /** The pull request opened for an accepted task. */
+  pull_request: string | null;
+}
+
+export interface GitHubView {
+  /** A GitHub App is set up, so "Sign in with GitHub" works. */
+  app_ready: boolean;
+  account: { login: string; via: "app" | "token" } | null;
+  sign_in: { user_code: string; verification_uri: string; expires_in: number } | null;
+  error: string | null;
+  install_url: string | null;
 }
 
 export interface CodeOverview {
@@ -332,7 +343,7 @@ export const api = {
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
-  /** Runs an item of Clanky's tray menu: "talk", "projects", "workspace", "terminal", "settings", "quit". */
+  /** Runs an item of Clanky's tray menu: "talk", "say", "workspace", "terminal", "settings", "quit". */
   menuAction: (id: string) => invoke<void>("menu_action", { id }),
   clipboardRead: () => invoke<string>("clipboard_read"),
   clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
@@ -361,11 +372,17 @@ export const api = {
   /** Opens a terminal with the official `claude auth login`. */
   claudeLogin: () => invoke<void>("connections_claude_login"),
   refreshConnections: () => invoke<ConnectionsView>("connections_refresh"),
+  github: () => invoke<GitHubView>("github_view"),
+  githubSignIn: () => invoke<GitHubView>("github_sign_in"),
+  githubCancel: () => invoke<GitHubView>("github_cancel"),
+  githubSetToken: (token: string) => invoke<GitHubView>("github_set_token", { token }),
+  githubSignOut: () => invoke<GitHubView>("github_sign_out"),
+  /** Opens a github.com page in the browser. */
+  githubOpen: (url: string) => invoke<void>("github_open", { url }),
   usage: () => invoke<UsageSummary>("usage_summary"),
   usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
 
   openProjects: () => invoke<void>("projects_open"),
-  projectsGlass: () => invoke<"native" | "solid">("projects_glass"),
   projects: () => invoke<ProjectSummary[]>("projects_list"),
   createProject: (name: string) => invoke<number>("project_create", { name }),
   project: (id: number) => invoke<ProjectView>("project_view", { id }),
@@ -379,7 +396,7 @@ export const api = {
     invoke<void>("project_update", { id, ...change }),
   /** Deletes a project with its memory, artifacts, threads and chat. */
   deleteProject: (id: number) => invoke<void>("project_delete", { id }),
-  addSource: (id: number, kind: "repo" | "folder" | "file", path: string) =>
+  addSource: (id: number, kind: "repo" | "folder" | "file" | "github", path: string) =>
     invoke<void>("project_add_source", { id, kind, path }),
   removeSource: (id: number, index: number) => invoke<void>("project_remove_source", { id, index }),
   editMemory: (id: number, memory: number, text: string) => invoke<void>("project_memory_edit", { id, memory, text }),
@@ -429,6 +446,8 @@ export const api = {
     invoke<void>("code_answer", { task, request, answer }),
   codeCancel: (task: number) => invoke<void>("code_cancel", { task }),
   codeAccept: (task: number) => invoke<string>("code_accept", { task }),
+  /** Pushes the accepted task's branch and opens a pull request. */
+  codeOpenPr: (task: number) => invoke<{ number: number; html_url: string }>("code_open_pr", { task }),
   codeReject: (task: number) => invoke<void>("code_reject", { task }),
   codeUndo: (task: number) => invoke<void>("code_undo", { task }),
   onCodeEvent: (cb: (task: number, event: TaskEvent) => void): Promise<UnlistenFn> =>
@@ -464,7 +483,7 @@ export interface ProjectView {
   limit: number;
 }
 
-export type SourceKind = "local" | "repo" | "folder" | "file" | "web";
+export type SourceKind = "local" | "repo" | "folder" | "file" | "web" | "github";
 
 export interface MemberView {
   id: string;

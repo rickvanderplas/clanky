@@ -935,6 +935,23 @@ h1 {
   color: var(--cream);
 }
 
+.gh-wait {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pair-box .gh-wait p {
+  flex: none;
+}
+
+.gh-wait .row-desc {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .pair-box p {
   flex: 1 1 240px;
   margin: 0;

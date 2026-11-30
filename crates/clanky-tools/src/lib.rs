@@ -22,6 +22,7 @@ pub mod desktop;
 pub mod files;
 pub mod reminders;
 pub mod shell;
+pub mod terminal;
 pub mod web;
 
 use clanky_agent::{Keychain, SecretStore, ToolRegistry};
@@ -31,6 +32,7 @@ use common::FnTool;
 use reminders::Scheduler;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, RwLock};
+use terminal::Terminals;
 
 /// Owner of the tools in the registry.
 const OWNER: &str = "tools";
@@ -177,6 +179,12 @@ const GROUPS: &[Group] = &[
         },
         asks_first: "Asks before every command.",
     },
+    Group {
+        id: "terminal",
+        label: "Shared terminal",
+        description: "Types and reads in the tabs of the terminal window, where you see it all.",
+        asks_first: "Asks before every command. Never types in a tab you closed to him.",
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -225,14 +233,21 @@ pub struct ToolsService {
     state: Arc<State>,
     registry: Arc<ToolRegistry>,
     scheduler: Arc<Scheduler>,
+    terminals: Arc<Terminals>,
 }
 
 impl ToolsService {
-    fn new(state: Arc<State>, registry: Arc<ToolRegistry>, scheduler: Arc<Scheduler>) -> Self {
+    fn new(
+        state: Arc<State>,
+        registry: Arc<ToolRegistry>,
+        scheduler: Arc<Scheduler>,
+        terminals: Arc<Terminals>,
+    ) -> Self {
         Self {
             state,
             registry,
             scheduler,
+            terminals,
         }
     }
 
@@ -250,6 +265,7 @@ impl ToolsService {
             "files" => files::tools(state),
             "reminders" => reminders::tools(state, self.scheduler.clone()),
             "shell" => vec![shell::tool()],
+            "terminal" => terminal::tools(self.terminals.clone()),
             _ => Vec::new(),
         }
     }
@@ -367,6 +383,7 @@ impl ToolsService {
 pub struct ToolsModule {
     secrets: Arc<dyn SecretStore>,
     scheduler: Arc<Scheduler>,
+    terminals: Arc<Terminals>,
 }
 
 impl ToolsModule {
@@ -379,6 +396,7 @@ impl ToolsModule {
         Self {
             secrets,
             scheduler: Arc::default(),
+            terminals: Arc::default(),
         }
     }
 }
@@ -408,8 +426,14 @@ impl Module for ToolsModule {
         let chat = ctx.services.get::<ChatService>();
         let state = Arc::new(State::new(ctx.settings.clone(), self.secrets.clone(), chat));
         self.scheduler = Arc::default();
-        let service = ToolsService::new(state.clone(), registry, self.scheduler.clone());
+        let service = ToolsService::new(
+            state.clone(),
+            registry,
+            self.scheduler.clone(),
+            self.terminals.clone(),
+        );
         service.apply().map_err(ModuleError)?;
+        ctx.provide(self.terminals.clone())?;
         let scheduler = self.scheduler.clone();
         std::thread::Builder::new()
             .name("clanky-reminders".into())
@@ -419,6 +443,7 @@ impl Module for ToolsModule {
 
     fn teardown(&mut self, ctx: &Context) {
         self.scheduler.stop();
+        self.terminals.close_all();
         if let Some(registry) = ctx.services.get::<ToolRegistry>() {
             registry.remove_owned_by(OWNER);
         }
@@ -431,7 +456,12 @@ mod tests {
 
     fn service() -> ToolsService {
         let state = Arc::new(State::for_tests(vec![]));
-        ToolsService::new(state, Arc::new(ToolRegistry::new()), Arc::default())
+        ToolsService::new(
+            state,
+            Arc::new(ToolRegistry::new()),
+            Arc::default(),
+            Arc::default(),
+        )
     }
 
     fn names(s: &ToolsService) -> Vec<String> {
@@ -452,6 +482,8 @@ mod tests {
             "file_delete",
             "reminder_set",
             "shell_run",
+            "terminal_run",
+            "terminal_read",
         ] {
             assert!(all.iter().any(|n| n == t), "{t} missing from {all:?}");
         }

@@ -17,3 +17,6 @@ arboard = { version = "3", default-features = false }
 open = "5"
 trash = "5"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+portable-pty = "0.9"
+vt100 = "0.16"
+strip-ansi-escapes = "0.2"

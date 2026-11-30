@@ -37,6 +37,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
     let projects = MenuItem::with_id(app, "projects", "Projects", true, None::<&str>)?;
     let workspace = MenuItem::with_id(app, "workspace", "Workspace", true, None::<&str>)?;
+    let terminal = MenuItem::with_id(app, "terminal", "Terminal", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Clanky", true, None::<&str>)?;
     Menu::with_items(
@@ -46,6 +47,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &say,
             &projects,
             &workspace,
+            &terminal,
             &settings,
             &PredefinedMenuItem::separator(app)?,
             &quit,
@@ -73,6 +75,11 @@ pub fn run(app: &AppHandle, id: &str) {
         "workspace" => {
             if let Err(e) = crate::workspace_window::open(app) {
                 eprintln!("[clanky] could not open the workspace: {e}");
+            }
+        }
+        "terminal" => {
+            if let Err(e) = crate::terminal_window::open(app) {
+                eprintln!("[clanky] could not open the terminal: {e}");
             }
         }
         "settings" => {

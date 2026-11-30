@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-glass="solid">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clanky terminal</title>
+    <link rel="stylesheet" href="/src/terminal.css" />
+  </head>
+  <body>
+    <div class="window">
+      <div class="sheen" aria-hidden="true"></div>
+      <div class="titlebar" data-tauri-drag-region>
+        <span class="title-name" data-tauri-drag-region>Clanky</span>
+        <span class="title-page" data-tauri-drag-region>Terminal</span>
+        <span class="title-space" data-tauri-drag-region></span>
+        <button type="button" class="win-btn" data-action="minimize" aria-label="Minimise">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1 6h10" /></svg>
+        </button>
+        <button type="button" class="win-btn" data-action="maximize" aria-label="Maximise">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="1.5" y="1.5" width="9" height="9" rx="1" /></svg>
+        </button>
+        <button type="button" class="win-btn win-close" data-action="close" aria-label="Close">
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
+        </button>
+      </div>
+      <div class="tabstrip" data-tauri-drag-region>
+        <div class="tabs" role="tablist" aria-label="Terminal tabs"></div>
+        <button type="button" class="add-tab" aria-label="New tab" title="New tab">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M7 2v10M2 7h10" /></svg>
+        </button>
+      </div>
+      <div class="screens"></div>
+      <div class="statusbar">
+        <span class="status-shell"></span>
+        <span class="status-cwd"></span>
+        <span class="status-space"></span>
+        <span class="status-run" role="status" hidden>
+          <svg class="gear turn" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1" /></svg>
+          <span>Clanky is running <code class="run-cmd"></code></span>
+        </span>
+        <button type="button" class="btn-outline stop" hidden>Stop</button>
+        <span class="status-note" role="status"></span>
+      </div>
+    </div>
+    <script type="module" src="/src/terminal.ts"></script>
+  </body>
+</html>

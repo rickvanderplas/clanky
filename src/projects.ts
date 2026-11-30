@@ -1,11 +1,12 @@
 /**
- * The projects window (ADR 0003): a project's instructions, memory, sources and
- * artifacts, the project chat with the threads Clanky runs, and the artifact viewer.
- * Rust checks every right; this page only draws what comes back.
+ * The project views of the workspace (ADR 0003): a project's overview with its
+ * instructions, memory and sources, the project chat with the threads Clanky runs,
+ * artifacts with their versions, and project settings. The workspace (`workspace.ts`)
+ * owns the window, the project switcher and the tabs; this module draws the side column
+ * and the main pane for the open project. Rust checks every right; this only draws what
+ * comes back.
  */
-import "./fonts";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
 import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
@@ -24,8 +25,9 @@ import {
 } from "./bridge";
 import { isAppName } from "./bridge";
 
-type View =
+export type View =
   | { kind: "project" }
+  | { kind: "artifacts" }
   | { kind: "chat" }
   | { kind: "thread"; id: number }
   | { kind: "artifact"; id: number; version?: number; source?: boolean }
@@ -191,29 +193,33 @@ async function mermaidImage(src: string, label: string): Promise<HTMLElement> {
   }
 }
 
-async function boot() {
-  const glass = await api.projectsGlass().catch(() => "solid" as const);
-  document.documentElement.dataset.glass = glass;
-  const win = getCurrentWindow();
-  void win.show();
-  for (const b of document.querySelectorAll<HTMLButtonElement>(".win-btn")) {
-    b.addEventListener("click", () => {
-      const action = b.dataset.action;
-      if (action === "minimize") void win.minimize();
-      else if (action === "maximize") void win.toggleMaximize();
-      else void win.close();
-    });
-  }
+/** What the workspace hears from the project views. */
+export interface ProjectHooks {
+  /** Drawn: the open project (or none) and the view on screen. */
+  onView(project: ProjectView | null, view: View): void;
+  /** A button here asked for the Code tab. */
+  showCode(): void;
+}
 
-  const nav = document.querySelector<HTMLElement>("nav")!;
-  const main = document.querySelector<HTMLElement>("main")!;
+/** What the workspace can ask of the project views. */
+export interface ProjectViews {
+  open(id: number, view?: View): Promise<void>;
+  go(view: View): Promise<void>;
+  /** The Code tab took over the window: stop refreshing until the next `go`. */
+  pause(): void;
+  current(): ProjectView | null;
+}
+
+export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> {
+  const nav = document.querySelector<HTMLElement>(".side-project")!;
+  const main = document.querySelector<HTMLElement>(".pane-project")!;
+  let paused = false;
   const titleSub = document.querySelector<HTMLElement>(".title-sub")!;
   const titlePage = document.querySelector<HTMLElement>(".title-page")!;
 
   let projects: ProjectSummary[] = [];
   let current: ProjectView | null = null;
   let view: View = { kind: "project" };
-  let search = "";
   let error = "";
   let poll: number | undefined;
 
@@ -253,6 +259,7 @@ async function boot() {
   }
 
   async function open(id: number, next: View = { kind: "project" }) {
+    paused = false;
     await commitDelete();
     confirmingDelete = false;
     try {
@@ -269,6 +276,7 @@ async function boot() {
   }
 
   async function go(next: View) {
+    paused = false;
     await commitDelete();
     if (next.kind === "chat" && view.kind !== "chat" && current) dividerAt = seen.get(current.id);
     view = next;
@@ -276,119 +284,7 @@ async function boot() {
     await render();
   }
 
-  // --- Navigation column ---
-
-  function projectNav(): Child[] {
-    const find = el("input", {
-      class: "field",
-      id: "find",
-      placeholder: "Find a project",
-      value: search,
-      autocomplete: "off",
-    });
-    find.addEventListener("input", () => {
-      search = find.value;
-      list.replaceChildren(...items());
-    });
-    const items = () =>
-      projects
-        .filter((p) => !p.archived && p.name.toLowerCase().includes(search.trim().toLowerCase()))
-        .map((p) => {
-          const b = el(
-            "button",
-            { type: "button", class: "item" },
-            el("span", { class: "item-title" }, p.name),
-            el("span", { class: "item-meta" }, p.meta),
-          );
-          if (current?.id === p.id) b.setAttribute("aria-current", "page");
-          b.addEventListener("click", () => void open(p.id));
-          contextMenu(b, () => projectMenu(p));
-          return b;
-        });
-    const list = el("div", { class: "nav-group" }, ...items());
-
-    const creating = el("div", { class: "stack" });
-    const newButton = button(
-      "New project",
-      () => {
-        const name = el("input", {
-          class: "field",
-          placeholder: "Project name",
-          autocomplete: "off",
-        });
-        const create = async () => {
-          if (!name.value.trim()) return;
-          try {
-            const id = await api.createProject(name.value.trim());
-            await loadProjects();
-            await open(id);
-          } catch (e) {
-            error = String(e);
-            await render();
-          }
-        };
-        name.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") void create();
-          if (e.key === "Escape") creating.replaceChildren(newButton);
-        });
-        creating.replaceChildren(
-          el("label", { class: "sr-only", htmlFor: "new-name" }, "Project name"),
-          Object.assign(name, { id: "new-name" }),
-          el(
-            "div",
-            { class: "actions" },
-            button("Create", () => void create()),
-            button("Cancel", () => creating.replaceChildren(newButton), "link-btn"),
-          ),
-        );
-        name.focus();
-      },
-      "btn quiet",
-    );
-    newButton.style.alignSelf = "flex-start";
-    creating.append(newButton);
-
-    const archived = projects.filter((p) => p.archived);
-    return [
-      el("label", { class: "sr-only", htmlFor: "find" }, "Find a project"),
-      find,
-      list,
-      creating,
-      archived.length > 0 &&
-        el(
-          "div",
-          { class: "nav-group bottom" },
-          el("h2", {}, "Archived"),
-          ...archived.map((p) => {
-            const b = el("button", { type: "button", class: "item" }, el("span", { class: "item-meta" }, p.name));
-            if (current?.id === p.id) b.setAttribute("aria-current", "page");
-            b.addEventListener("click", () => void open(p.id));
-            contextMenu(b, () => projectMenu(p));
-            return b;
-          }),
-        ),
-    ];
-  }
-
   // --- Right-click menus ---
-
-  function projectMenu(p: ProjectSummary): MenuEntry[] {
-    return [
-      { label: "Open", key: "Enter", run: () => open(p.id) },
-      { label: "Open threads", run: () => open(p.id, { kind: "chat" }) },
-      "-",
-      { label: "Copy name", run: () => copyText(p.name) },
-      "-",
-      {
-        label: p.archived ? "Restore" : "Archive",
-        run: async () => {
-          await api.updateProject(p.id, { archived: !p.archived }).catch((e) => (error = String(e)));
-          await loadProjects();
-          await open(p.id);
-        },
-      },
-    ];
-  }
 
   function threadMenu(p: ProjectView, t: { id: number; title: string; state: ThreadState }): MenuEntry[] {
     const running = ["working", "queued", "review_ready"].includes(t.state);
@@ -420,8 +316,9 @@ async function boot() {
     ];
   }
 
-  function back(): HTMLElement {
-    return button(`← ${current!.name}`, () => void go({ kind: "project" }), "back");
+  /** The tabs lead back to the overview, so the side column needs no back link. */
+  function back(): null {
+    return null;
   }
 
   function threadsNav(p: ProjectView): Child[] {
@@ -507,6 +404,76 @@ async function boot() {
     ];
   }
 
+  /** The overview's side column: threads that need you, then the latest ones. */
+  function overviewNav(p: ProjectView): Child[] {
+    const row = (t: ProjectView["threads"][number]) => {
+      const b = el(
+        "button",
+        { type: "button", class: "item thread" },
+        el("span", { class: "item-title" }, t.title),
+        stateTag(t.state),
+        el("span", { class: "item-meta" }, `${t.runner}, ${ago(t.updated)}`),
+      );
+      b.addEventListener("click", () => void go({ kind: "thread", id: t.id }));
+      contextMenu(b, () => threadMenu(p, t));
+      return b;
+    };
+    const needs = p.threads.filter((t) => t.state === "blocked");
+    const recent = p.threads.filter((t) => t.state !== "blocked").slice(0, 5);
+    return [
+      el(
+        "div",
+        { class: "nav-group" },
+        el("h2", {}, "Needs you"),
+        ...(needs.length ? needs.map(row) : [el("p", { class: "nav-empty" }, "Nothing is waiting on you.")]),
+      ),
+      recent.length > 0 && el("div", { class: "nav-group" }, el("h2", {}, "Recent threads"), ...recent.map(row)),
+    ];
+  }
+
+  /** The artifacts tab's side column: every artifact in the project. */
+  function artifactsNav(p: ProjectView): Child[] {
+    if (p.artifacts.length === 0) return [el("p", { class: "nav-empty" }, "No artifacts yet.")];
+    return [
+      el(
+        "div",
+        { class: "nav-group" },
+        el("h2", {}, "In this project"),
+        ...p.artifacts.map((x) => {
+          const b = el(
+            "button",
+            { type: "button", class: "item" },
+            el("span", { class: "item-title" }, x.title),
+            el("span", { class: "item-meta" }, `${x.kind}, v${x.versions}`),
+          );
+          b.addEventListener("click", () => void go({ kind: "artifact", id: x.id }));
+          contextMenu(b, () => artifactMenu(x));
+          return b;
+        }),
+      ),
+    ];
+  }
+
+  function artifactsPage(p: ProjectView): HTMLElement {
+    const section = artifactsSection(p);
+    section.querySelector(".section-head")?.remove();
+    return el(
+      "div",
+      { class: "page" },
+      el(
+        "header",
+        {},
+        el(
+          "div",
+          { class: "page-title" },
+          el("h1", {}, "Artifacts"),
+          el("p", { class: "meta", style: "margin:0" }, "Pages, diagrams and documents Clanky made in this project, with every version."),
+        ),
+      ),
+      el("div", { class: "page-col" }, section),
+    );
+  }
+
   // --- Project page ---
 
   function projectPage(p: ProjectView): HTMLElement {
@@ -544,8 +511,8 @@ async function boot() {
         el(
           "div",
           { class: "actions" },
-          button("Settings", () => void go({ kind: "settings", section: "general" }), "btn quiet"),
-          button("Open threads", () => void go({ kind: "chat" })),
+          button("Open code", () => hooks.showCode(), "btn quiet"),
+          button("Ask Clanky", () => void go({ kind: "chat" })),
         ),
       ),
       el(
@@ -1127,7 +1094,7 @@ async function boot() {
 
   function setTitle(section: string) {
     // The stylised "Clanky" already leads the title bar; a project called Clanky isn't repeated.
-    titlePage.textContent = !current ? "Projects" : isAppName(current.name) ? "" : current.name;
+    titlePage.textContent = !current ? "Workspace" : isAppName(current.name) ? "" : current.name;
     titleSub.textContent = section;
   }
 
@@ -1559,12 +1526,18 @@ async function boot() {
   }
 
   async function render() {
+    if (paused) return;
+    await draw();
+    hooks.onView(current, view);
+  }
+
+  async function draw() {
     clearInterval(poll);
     poll = undefined;
     const p = current;
     if (!p) {
       setTitle("");
-      nav.replaceChildren(...projectNav().filter((c): c is Node | string => !!c));
+      nav.replaceChildren();
       main.replaceChildren(
         el(
           "div",
@@ -1573,13 +1546,13 @@ async function boot() {
           el(
             "div",
             { class: "page-title" },
-            el("h1", {}, "Projects"),
+            el("h1", {}, "Workspace"),
             el(
               "p",
               { class: "meta" },
               projects.length
-                ? "Pick a project on the left."
-                : "No projects yet. A project keeps its own instructions, memory, sources and artifacts.",
+                ? "Pick a project with the switcher at the top left."
+                : "No projects yet. Make one with the switcher at the top left. A project keeps its own instructions, memory, sources, artifacts and code.",
             ),
           ),
         ),
@@ -1593,8 +1566,13 @@ async function boot() {
     };
 
     if (view.kind === "project") {
-      setTitle("");
-      put(projectNav(), projectPage(p));
+      setTitle("Overview");
+      put(overviewNav(p), projectPage(p));
+      return;
+    }
+    if (view.kind === "artifacts") {
+      setTitle("Artifacts");
+      put(artifactsNav(p), artifactsPage(p));
       return;
     }
     if (view.kind === "settings") {
@@ -1605,7 +1583,7 @@ async function boot() {
       });
       if (!s) {
         view = { kind: "project" };
-        return render();
+        return draw();
       }
       setTitle("Settings");
       put(settingsNav(p, s, section), settingsPage(s, section));
@@ -1617,8 +1595,8 @@ async function boot() {
         return null;
       });
       if (!a) {
-        view = { kind: "project" };
-        return render();
+        view = { kind: "artifacts" };
+        return draw();
       }
       setTitle(a.title);
       put(artifactNav(p, a), await artifactPage(a, !!view.source));
@@ -1636,7 +1614,7 @@ async function boot() {
       });
       if (!t) {
         view = { kind: "chat" };
-        return render();
+        return draw();
       }
       setTitle(t.title);
       put(threadsNav(p), threadPane(p, t));
@@ -1656,7 +1634,7 @@ async function boot() {
   }
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && view.kind !== "project" && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement))
+    if (e.key === "Escape" && !paused && view.kind !== "project" && !(e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement))
       void go(view.kind === "thread" ? { kind: "chat" } : { kind: "project" });
   });
   window.addEventListener("beforeunload", () => void commitDelete());
@@ -1678,9 +1656,15 @@ async function boot() {
   });
 
   await loadProjects().catch((e) => (error = `Couldn't load projects: ${String(e)}`));
-  const first = projects.find((x) => !x.archived);
-  if (first) await open(first.id);
-  else await render();
-}
 
-boot().catch((err) => console.error("[clanky] projects failed", err));
+  return {
+    open,
+    go,
+    pause() {
+      paused = true;
+      clearInterval(poll);
+      poll = undefined;
+    },
+    current: () => current,
+  };
+}

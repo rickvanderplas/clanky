@@ -76,7 +76,7 @@ jobs:
       # A hung test fails the job with its log instead of running for hours.
       - name: Test
         timeout-minutes: 15
-        run: cargo test --workspace --locked
+        run: timeout 600 cargo test --workspace --locked -- --test-threads=1
 
       # Every run produces a downloadable dev build, versioned by commit.
       - name: Set build id

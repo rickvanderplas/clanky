@@ -34,6 +34,9 @@ pub struct Preferences {
     pub start_at_login: bool,
     /// Keep Clanky above other windows.
     pub stay_on_top: bool,
+    /// Show Clanky on the desktop. When off, he keeps running from the tray and his
+    /// windows (workspace, chat history, terminal, settings).
+    pub show_on_desktop: bool,
     pub placement: Placement,
     /// Top centre of Clanky's window when `placement` is [`Placement::Free`].
     pub anchor: Option<Point>,
@@ -56,6 +59,7 @@ impl Default for Preferences {
         Self {
             start_at_login: false,
             stay_on_top: true,
+            show_on_desktop: true,
             placement: Placement::BottomRight,
             anchor: None,
             size: 100,
@@ -121,7 +125,7 @@ pub struct PreferencesChanged {
 }
 
 /// Preferences that are the same on every device (ADR 0004). Placement, position,
-/// start at login and stay on top belong to the device.
+/// start at login, stay on top and show on desktop belong to the device.
 const SHARED: &[&str] = &[
     "size",
     "fps",
@@ -288,5 +292,22 @@ mod tests {
         s.set("fps", "fast").unwrap();
         let svc = PreferencesService::new(EventBus::new(), settings(&store));
         assert_eq!((svc.get().size, svc.get().fps), (90, 60));
+    }
+
+    #[test]
+    fn show_on_desktop_persists_per_device() {
+        let store: Arc<dyn SettingsStore> = Arc::new(MemoryStore::default());
+        let settings = settings(&store);
+        let svc = PreferencesService::new(EventBus::new(), settings.clone());
+        assert!(svc.get().show_on_desktop);
+        svc.update(|p| p.show_on_desktop = false).unwrap();
+        assert!(
+            !PreferencesService::new(EventBus::new(), settings.clone())
+                .get()
+                .show_on_desktop
+        );
+        assert!(!settings
+            .apply_shared("show_on_desktop", Value::from(true))
+            .unwrap());
     }
 }

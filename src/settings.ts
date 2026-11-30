@@ -250,6 +250,11 @@ async function boot() {
         "div",
         { class: "rows" },
         row(loginLabel, "Clanky is there as soon as you sign in.", toggle(loginLabel, prefs.start_at_login, (on) => save({ start_at_login: on }))),
+        row(
+          "Show Clanky on desktop",
+          "Off, he keeps working from the tray and his windows. Bring him back from the tray menu.",
+          toggle("Show Clanky on desktop", prefs.show_on_desktop, (on) => save({ show_on_desktop: on })),
+        ),
         row("Stay on top", "Clanky floats above other windows.", toggle("Stay on top", prefs.stay_on_top, (on) => save({ stay_on_top: on }))),
         row(
           "Nap when nothing happens",

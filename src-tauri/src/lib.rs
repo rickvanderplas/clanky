@@ -80,6 +80,10 @@ pub(crate) fn apply_preferences(
     prefs: &Preferences,
 ) {
     if let Some(win) = overlay::window(app) {
+        // At startup `run` shows the window itself, once it is set up.
+        if previous.is_some_and(|p| p.show_on_desktop != prefs.show_on_desktop) {
+            overlay::set_visible(&win, prefs.show_on_desktop);
+        }
         if previous.map_or(true, |p| p.stay_on_top != prefs.stay_on_top) {
             let _ = win.set_always_on_top(prefs.stay_on_top);
         }
@@ -91,6 +95,7 @@ pub(crate) fn apply_preferences(
             let _ = overlay::place(&win, prefs);
         }
     }
+    tray::sync(app, prefs);
     let autostart = app.autolaunch();
     if autostart.is_enabled().ok() != Some(prefs.start_at_login) {
         let result = if prefs.start_at_login {
@@ -130,6 +135,7 @@ pub fn run() {
                 kernel: Mutex::new(kernel),
                 sync,
             });
+            let show = prefs.as_ref().map_or(true, |p| p.get().show_on_desktop);
             if let Some(prefs) = prefs {
                 apply_preferences(app.handle(), None, &prefs.get());
                 if let Some(win) = overlay::window(app.handle()) {
@@ -139,9 +145,9 @@ pub fn run() {
             if let Some(win) = overlay::window(app.handle()) {
                 overlay::follow_spaces(&win);
                 overlay::watch_cursor(&win);
-                win.show()?;
-                // Showing the window must not have changed it, but check once.
-                overlay::follow_spaces(&win);
+                if show {
+                    overlay::set_visible(&win, true);
+                }
             }
             tray::create(app.handle())?;
             Ok(())

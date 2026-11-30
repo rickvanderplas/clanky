@@ -87,6 +87,8 @@ export type Placement = "bottom_left" | "bottom_right" | "free";
 export interface Preferences {
   start_at_login: boolean;
   stay_on_top: boolean;
+  /** Off: Clanky runs from the tray and his windows, not on the desktop. */
+  show_on_desktop: boolean;
   placement: Placement;
   anchor: { x: number; y: number } | null;
   /** Percent, 75 to 150. */

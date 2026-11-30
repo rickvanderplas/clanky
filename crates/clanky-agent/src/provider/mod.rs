@@ -25,6 +25,9 @@ pub struct ModelRequest {
     /// Claude Code, cannot call them and maps them to its own equivalents instead.
     pub tools: Vec<ToolSpec>,
     pub max_tokens: u32,
+    /// Clanky's tools over MCP, for a provider that [runs its own
+    /// loop](ModelProvider::runs_own_loop). `None` when no bridge is installed.
+    pub mcp: Option<crate::bridge::McpAccess>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -56,6 +59,11 @@ pub trait ModelProvider: Send + Sync {
     /// windows. Read after every call, also a failed one.
     fn plan_limits(&self) -> Option<PlanLimits> {
         None
+    }
+    /// Runs its own agent loop and calls tools itself, through [`ModelRequest::mcp`],
+    /// instead of returning tool calls.
+    fn runs_own_loop(&self) -> bool {
+        false
     }
     /// Runs one completion. Streamed text is passed to `on_text` as it arrives; the
     /// returned response holds the complete text and any tool calls.

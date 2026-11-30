@@ -309,6 +309,7 @@ mod tests {
             messages: vec![Message::user("hello")],
             tools: vec![],
             max_tokens: 100,
+            mcp: None,
         };
         let resp = provider.complete(&req, &mut |_| {}).unwrap();
         assert_eq!(resp.text, "Hi there");
@@ -330,6 +331,7 @@ mod tests {
             messages: vec![Message::user("hi")],
             tools: vec![],
             max_tokens: 10,
+            mcp: None,
         };
         let err = provider.complete(&req, &mut |_| {}).unwrap_err();
         assert!(err.0.contains("cannot reach the model server"));

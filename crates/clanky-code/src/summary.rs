@@ -497,6 +497,7 @@ pub fn narrate(
                 messages: vec![Message::user(prompt)],
                 tools: vec![],
                 max_tokens: 1500,
+                mcp: None,
             },
             &mut |_| {},
         )

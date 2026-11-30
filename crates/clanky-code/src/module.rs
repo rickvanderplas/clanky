@@ -8,12 +8,12 @@
 use crate::acp::{AcpBackend, AcpConfig};
 use crate::backend::CodingBackend;
 use crate::claude::{ClaudeCodeBackend, ClaudeCodeConfig};
-use crate::mcp::{McpHandler, McpServer};
+use crate::mcp::{ChatBridge, McpHandler, McpServer};
 use crate::service::CodeService;
 use crate::tools::{CancelTool, StatusTool, TaskTool};
 use clanky_agent::module::find_program;
 use clanky_agent::provider::claude_cli::{ClaudeCliConfig, ClaudeCliProvider};
-use clanky_agent::{Policy, ToolRegistry};
+use clanky_agent::{Policy, ToolBridges, ToolRegistry};
 use clanky_core::{Context, Module, ModuleError};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -73,6 +73,10 @@ impl Module for CodeModule {
                 None
             }
         };
+        // The chat brain on Claude Code reaches the same tools through this server.
+        if let (Some(server), Some(bridges)) = (&mcp, ctx.services.get::<ToolBridges>()) {
+            bridges.set(Some(Arc::new(ChatBridge::new(server, tools.clone()))));
+        }
         let svc = CodeService::new(backends, policy, mcp, self.workdir.clone());
         let default_agent: String = s.get("default_agent", "claude-code".to_string());
         svc.set_default_backend(&default_agent);
@@ -92,6 +96,9 @@ impl Module for CodeModule {
     }
 
     fn teardown(&mut self, ctx: &Context) {
+        if let Some(bridges) = ctx.services.get::<ToolBridges>() {
+            bridges.set(None);
+        }
         if let Some(tools) = ctx.services.get::<ToolRegistry>() {
             tools.remove_owned_by(ctx.id);
         }

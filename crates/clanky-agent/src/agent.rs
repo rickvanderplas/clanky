@@ -1,6 +1,7 @@
 //! The agent loop: resolve the speaker, build their context, then alternate between the
 //! model and the tools until the model gives a final answer.
 
+use crate::bridge::{OpenSession, ToolBridges};
 use crate::identity::{Directory, Formality, Principal, Role, User, UserId};
 use crate::memory::{MemoryStore, UserScope};
 use crate::message::{Message, ToolCall};
@@ -184,6 +185,7 @@ pub struct Agent {
     projects: Option<Arc<ProjectService>>,
     policy: Arc<Policy>,
     confirmer: Arc<dyn Confirmer>,
+    bridge: Option<Arc<ToolBridges>>,
     status: Option<Arc<dyn StatusSink>>,
     usage: Option<Arc<UsageService>>,
     sessions: Mutex<HashMap<SessionKey, Vec<Message>>>,
@@ -206,6 +208,7 @@ impl Agent {
             projects: None,
             policy: Arc::new(Policy::new()),
             confirmer: Arc::new(DenyAll),
+            bridge: None,
             status: None,
             usage: None,
             sessions: Mutex::default(),
@@ -271,6 +274,12 @@ impl Agent {
     }
 
     /// Records tokens, cost and duration of every model call.
+    /// Serves the tools to providers that run their own loop, such as Claude Code.
+    pub fn with_bridge(mut self, bridge: Arc<ToolBridges>) -> Self {
+        self.bridge = Some(bridge);
+        self
+    }
+
     pub fn with_usage(mut self, usage: Arc<UsageService>) -> Self {
         self.usage = Some(usage);
         self
@@ -367,6 +376,24 @@ impl Agent {
             .filter(|t| self.policy.decide(principal, t) != Decision::Deny)
             .collect();
         let system = self.system_prompt(principal, project);
+        // A provider with its own loop calls the tools itself, over MCP, for this turn.
+        let session = if provider.runs_own_loop() {
+            self.bridge
+                .as_ref()
+                .and_then(|b| b.get())
+                .and_then(|bridge| {
+                    let access = bridge.open(
+                        principal,
+                        turn.conversation_id,
+                        project,
+                        turn.thread,
+                        self.confirmer.clone(),
+                    )?;
+                    Some(OpenSession { bridge, access })
+                })
+        } else {
+            None
+        };
         // Text of every step, shown as separate paragraphs.
         let mut paragraphs: Vec<String> = Vec::new();
 
@@ -377,6 +404,7 @@ impl Agent {
                 messages: messages.clone(),
                 tools: tools.clone(),
                 max_tokens: self.config.max_tokens,
+                mcp: session.as_ref().map(|s| s.access.clone()),
             };
             let mut separate = !paragraphs.is_empty();
             let mut on_step_text = |t: &str| {
@@ -679,6 +707,83 @@ mod tests {
             (rows[0].usage.input_tokens, rows[0].conversation.as_str()),
             (12, "c1")
         );
+    }
+
+    /// Runs its own loop, like Claude Code, and remembers what MCP access it got.
+    #[derive(Default)]
+    struct OwnLoop(Mutex<Vec<Option<crate::bridge::McpAccess>>>);
+
+    impl ModelProvider for OwnLoop {
+        fn id(&self) -> &str {
+            "own-loop"
+        }
+        fn runs_own_loop(&self) -> bool {
+            true
+        }
+        fn complete(
+            &self,
+            req: &ModelRequest,
+            _: &mut dyn FnMut(&str),
+        ) -> Result<ModelResponse, ProviderError> {
+            self.0.lock().unwrap().push(req.mcp.clone());
+            Ok(text("Done."))
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeBridge(Mutex<Vec<String>>);
+
+    impl crate::bridge::ToolBridge for FakeBridge {
+        fn open(
+            &self,
+            p: &Principal,
+            conversation: &str,
+            _: Option<&Project>,
+            _: Option<ThreadId>,
+            _: Arc<dyn Confirmer>,
+        ) -> Option<crate::bridge::McpAccess> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(format!("open {} {conversation}", p.user));
+            Some(crate::bridge::McpAccess {
+                url: "http://127.0.0.1:1/mcp".into(),
+                token: "tok".into(),
+            })
+        }
+        fn close(&self, token: &str) {
+            self.0.lock().unwrap().push(format!("close {token}"));
+        }
+    }
+
+    #[test]
+    fn own_loop_providers_get_the_tools_over_mcp_for_one_turn() {
+        let s = setup(None);
+        let provider = Arc::new(OwnLoop::default());
+        let bridge = Arc::new(FakeBridge::default());
+        let bridges = Arc::new(ToolBridges::default());
+        bridges.set(Some(bridge.clone()));
+        let agent = Agent::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            s.directory.clone(),
+            s.memory.clone(),
+        )
+        .with_bridge(bridges);
+        agent
+            .run_turn(turn("desktop", None, "type in my terminal"), &mut |_| {})
+            .unwrap();
+        let seen = provider.0.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].as_ref().unwrap().token, "tok");
+        assert_eq!(*bridge.0.lock().unwrap(), ["open owner c1", "close tok"]);
+
+        // A normal provider gets no MCP session.
+        s.provider.push(Ok(text("Hi.")));
+        s.agent
+            .run_turn(turn("desktop", None, "hi"), &mut |_| {})
+            .unwrap();
+        assert_eq!(bridge.0.lock().unwrap().len(), 2);
     }
 
     fn remember(fact: &str) -> ModelResponse {

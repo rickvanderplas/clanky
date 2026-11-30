@@ -19,7 +19,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The Clanky GitHub App's client ID. Public by design: the device flow needs no secret.
-pub const CLIENT_ID: Option<&str> = option_env!("CLANKY_GITHUB_CLIENT_ID");
+pub const CLIENT_ID: Option<&str> = match option_env!("CLANKY_GITHUB_CLIENT_ID") {
+    Some(id) => Some(id),
+    None => Some("Iv23liOTpDo2dqCbuFBM"),
+};
 /// The app's name in its github.com/apps/... address, for the install page.
 pub const APP_SLUG: Option<&str> = option_env!("CLANKY_GITHUB_APP_SLUG");
 
@@ -132,10 +135,10 @@ impl GitHubService {
                     .saturating_sub(p.started.elapsed().as_secs()),
             }),
             error: flow.error.clone(),
-            install_url: self
-                .app_slug
-                .as_ref()
-                .map(|s| format!("https://github.com/apps/{s}/installations/new")),
+            install_url: Some(match &self.app_slug {
+                Some(s) => format!("https://github.com/apps/{s}/installations/new"),
+                None => "https://github.com/settings/installations".into(),
+            }),
         }
     }
 

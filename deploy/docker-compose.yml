@@ -1,0 +1,28 @@
+# clanky-server behind a Cloudflare Tunnel. See docs/SERVER.md.
+#
+#   cp .env.example .env   # paste your tunnel token into .env
+#   docker compose up -d --build
+#   docker compose exec clanky-server clanky-server --data /data pair
+
+services:
+  clanky-server:
+    build:
+      context: ..
+      dockerfile: Dockerfile.server
+    image: clanky-server
+    restart: unless-stopped
+    volumes:
+      - clanky-data:/data
+    # No published ports: only cloudflared reaches the server, over the compose network.
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    depends_on:
+      - clanky-server
+
+volumes:
+  clanky-data:

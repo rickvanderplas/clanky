@@ -1,0 +1,21 @@
+# clanky-server: the sync hub (ADR 0004). See docs/SERVER.md.
+#
+#   docker build -f Dockerfile.server -t clanky-server .
+
+FROM rust:1-bookworm AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --locked -p clanky-server
+
+FROM debian:bookworm-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /data clanky \
+    && mkdir /data && chown clanky /data
+COPY --from=build /src/target/release/clanky-server /usr/local/bin/clanky-server
+USER clanky
+VOLUME /data
+EXPOSE 7457
+ENTRYPOINT ["clanky-server", "--data", "/data"]
+CMD ["--listen", "0.0.0.0:7457"]

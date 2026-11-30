@@ -27,6 +27,15 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
 
+  server-image:
+    name: Server image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: docker build -f Dockerfile.server -t clanky-server .
+      - name: Pairing code from the image
+        run: docker run --rm clanky-server pair | grep -q "Pairing code"
+
   build:
     name: Build and test (${{ matrix.name }})
     strategy:

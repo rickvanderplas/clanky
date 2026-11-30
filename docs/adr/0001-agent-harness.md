@@ -61,7 +61,7 @@ pub trait ModelProvider: Send + Sync {
 
 - `anthropic`: Claude API.
 - `openai-compatible`: covers local runtimes (Ollama, LM Studio, llama.cpp server) and other hosted APIs with one adapter.
-- `claude-cli`: the user's own Claude Code CLI (`claude -p --output-format stream-json`) with their own login. Claude Code runs its own loop, so this provider is text-only until Clanky's tools reach it over MCP (ADR 0002). The user's Claude Code settings, hooks and MCP servers are not loaded for these calls.
+- `claude-cli`: the user's own Claude Code CLI (`claude -p --output-format stream-json`) with their own login. Claude Code runs its own loop, so it cannot call Clanky's tools; it gets its own read-only `WebFetch` and `WebSearch` when `web_fetch` and `web_search` are on, and the rest waits for Clanky's MCP server (ADR 0002). The user's Claude Code settings, hooks and MCP servers are not loaded for these calls.
 - `mock`: scripted responses for tests.
 
 Assistant turns keep the provider's own content blocks (for Claude: thinking blocks and their signatures) and replay them verbatim to the same provider. The system prompt is stable per user; per-turn context such as recalled memories is attached to the user message and stored with it, so the history stays append-only. When old turns are dropped, replayed blocks are stripped.

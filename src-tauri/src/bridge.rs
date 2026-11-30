@@ -3,8 +3,9 @@
 
 use crate::AppState;
 use clanky_agent::{
-    ConnectionsService, ConnectionsUpdate, ConnectionsView, Directory, Principal, ProjectContext,
-    ProjectId, ProjectService, Source, UsageReport, UsageService, UsageSummary,
+    ConnectionsService, ConnectionsUpdate, ConnectionsView, Directory, Principal, Profile,
+    ProfileService, ProfileUpdate, ProjectContext, ProjectId, ProjectService, Source, UsageReport,
+    UsageService, UsageSummary,
 };
 use clanky_code::service::BackendInfo;
 use clanky_code::{CodeService, PermissionAnswer, StartTask, TaskEvent, TaskId, TaskInfo};
@@ -213,6 +214,20 @@ pub fn presence_greet(state: State<AppState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn connections_view(state: State<'_, AppState>) -> Result<ConnectionsView, String> {
     Ok(service::<ConnectionsService>(&state)?.view())
+}
+
+/// The owner's name, what Clanky calls them, and how formally.
+#[tauri::command]
+pub async fn profile_view(state: State<'_, AppState>) -> Result<Profile, String> {
+    Ok(service::<ProfileService>(&state)?.view())
+}
+
+#[tauri::command]
+pub async fn profile_set(
+    state: State<'_, AppState>,
+    change: ProfileUpdate,
+) -> Result<Profile, String> {
+    service::<ProfileService>(&state)?.update(change)
 }
 
 #[tauri::command]

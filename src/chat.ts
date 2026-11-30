@@ -5,6 +5,9 @@
  * Two modes: a speech bubble with only Clanky's latest reply, shown whenever he says
  * something, and the full chat (history, suggestions, input) while you hover or after you
  * click him.
+ *
+ * New chat (the round arrow, or Ctrl+N) empties the bubble and starts over; the old
+ * conversation stays in the chat history window (Ctrl+H).
  */
 import { api, type ChatView } from "./bridge";
 import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
@@ -12,6 +15,7 @@ import { renderMarkdown } from "./markdown";
 
 const SCREW_A = `<svg aria-hidden="true" class="screw screw-top" width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.5"/><path d="M2.4 7.6 L7.6 2.4"/></svg>`;
 const SCREW_B = `<svg aria-hidden="true" class="screw screw-bottom" width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.5"/><path d="M2.4 2.4 L7.6 7.6"/></svg>`;
+const NEW_ICON = `<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>`;
 const CLOSE_ICON = `<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>`;
 
 export class Bubble {
@@ -35,6 +39,9 @@ export class Bubble {
   private holdBack = false;
   private showSuggestions = true;
   private mode: "speech" | "chat" = "chat";
+  /** Just started a new chat: say where the old one went until something is said. */
+  private fresh = false;
+  private freshNote: HTMLElement;
 
   /** `onReply` opens the full chat with the cursor in the input. */
   constructor(
@@ -52,9 +59,10 @@ export class Bubble {
         <header>
           <span class="name">Clanky</span>
           <span class="state" aria-live="polite"></span>
+          <button type="button" class="close new-chat" aria-label="New chat" title="New chat">${NEW_ICON}</button>
           <button type="button" class="close" aria-label="Close chat">${CLOSE_ICON}</button>
         </header>
-        <div class="log"><div class="messages" role="log" aria-live="polite"></div><p class="thinking" hidden>Clanky is thinking</p></div>
+        <div class="log"><div class="messages" role="log" aria-live="polite"></div><div class="fresh msg-in" hidden><p>Clean slate. What's next?</p><p class="fresh-note">The last chat is in <button type="button" class="link">Chat history</button>.</p></div><p class="thinking" hidden>Clanky is thinking</p></div>
         <div class="chips"></div>
         <form class="well">
           <label class="sr-only" for="reply">Reply to Clanky</label>
@@ -70,11 +78,25 @@ export class Bubble {
     this.chips = $(".chips");
     this.input = $<HTMLInputElement>("input");
     this.send = $<HTMLButtonElement>(".send");
+    this.freshNote = $(".fresh");
 
-    $(".close").addEventListener("click", () => this.onClose());
+    $(".close:not(.new-chat)").addEventListener("click", () => this.onClose());
+    $(".new-chat").addEventListener("click", () => this.newChat());
+    $(".fresh .link").addEventListener("click", () => void api.openHistory());
     $<HTMLFormElement>("form").addEventListener("submit", (e) => {
       e.preventDefault();
       void this.submit(this.input.value);
+    });
+    this.element.addEventListener("keydown", (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "n") {
+        e.preventDefault();
+        this.newChat();
+      } else if (key === "h") {
+        e.preventDefault();
+        void api.openHistory();
+      }
     });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.onClose();
@@ -148,7 +170,18 @@ export class Bubble {
 
   update(view: ChatView): void {
     this.view = view;
+    if (view.messages.length > 0) this.fresh = false;
     this.render();
+  }
+
+  /** Empties the bubble and starts a new conversation; the old one stays in the history. */
+  newChat(): void {
+    this.input.value = "";
+    void api.chatNew().then(() => {
+      this.fresh = true;
+      this.render();
+      if (this.mode === "chat") this.focus();
+    });
   }
 
   private editAgain(text: string): void {
@@ -164,7 +197,14 @@ export class Bubble {
   }
 
   private panelMenu(): MenuEntry[] {
-    if (this.mode === "chat") return [{ label: "Close chat", key: "Esc", run: () => this.onClose() }];
+    if (this.mode === "chat") {
+      return [
+        { label: "New chat", key: shortcut("Ctrl+N"), run: () => this.newChat() },
+        { label: "Chat history…", key: shortcut("Ctrl+H"), run: () => api.openHistory() },
+        "-",
+        { label: "Close chat", key: "Esc", run: () => this.onClose() },
+      ];
+    }
     const last = this.speech()[0];
     return [
       { label: "Reply", run: () => this.onReply() },
@@ -188,6 +228,7 @@ export class Bubble {
       { label: "Reply", key: "Enter", run: () => this.onReply() },
       { label: "Copy", key: shortcut("Ctrl+C"), run: () => this.copy(el, m.text) },
       "-",
+      { label: "New chat", key: shortcut("Ctrl+N"), run: () => this.newChat() },
       { label: "Close chat", key: "Esc", run: () => this.onClose() },
     ];
   }
@@ -226,6 +267,7 @@ export class Bubble {
       return el;
     });
     this.list.replaceChildren(...nodes);
+    this.freshNote.hidden = !(this.fresh && this.mode === "chat" && messages.length === 0 && !thinking);
     messages.forEach((m) => this.seen.add(m.id));
     this.thinking.hidden = !thinking;
 

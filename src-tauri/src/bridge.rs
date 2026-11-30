@@ -10,7 +10,9 @@ use clanky_agent::{
 use clanky_code::service::BackendInfo;
 use clanky_code::{CodeService, PermissionAnswer, StartTask, TaskEvent, TaskId, TaskInfo};
 use clanky_core::avatar::{AvatarService, AvatarView};
-use clanky_core::chat::{ChatChanged, ChatNudge, ChatService, ChatView};
+use clanky_core::chat::{
+    ChatChanged, ChatHistoryChanged, ChatNudge, ChatService, ChatSummary, ChatView, SavedChat,
+};
 use clanky_core::preferences::{Preferences, PreferencesChanged, PreferencesService};
 use clanky_core::presence::PresenceService;
 use clanky_core::status::{Status, StatusChanged, StatusService};
@@ -25,6 +27,8 @@ pub const AVATAR_VIEW_EVENT: &str = "avatar:view";
 pub const CHAT_VIEW_EVENT: &str = "chat:view";
 /// No payload: Clanky wants to talk, the UI nudges and opens the bubble.
 pub const CHAT_NUDGE_EVENT: &str = "chat:nudge";
+/// The chat history changed: a conversation was saved, picked up again or deleted.
+pub const CHAT_HISTORY_EVENT: &str = "chat:history";
 /// Payload is the new [`Preferences`].
 pub const PREFS_EVENT: &str = "prefs:changed";
 
@@ -54,6 +58,10 @@ pub fn forward_events(app: &AppHandle, kernel: &Kernel) {
     let handle = app.clone();
     events.subscribe::<ChatNudge>(move |_| {
         let _ = handle.emit(CHAT_NUDGE_EVENT, ());
+    });
+    let handle = app.clone();
+    events.subscribe::<ChatHistoryChanged>(move |_| {
+        let _ = handle.emit(CHAT_HISTORY_EVENT, ());
     });
     let handle = app.clone();
     events.subscribe::<PreferencesChanged>(move |e| {
@@ -150,6 +158,51 @@ pub fn chat_send(state: State<AppState>, text: String) -> Result<bool, String> {
 pub fn chat_acknowledge(state: State<AppState>) -> Result<(), String> {
     service::<ChatService>(&state)?.acknowledge();
     Ok(())
+}
+
+/// Empties the bubble and starts a new conversation; the old one stays in the history.
+#[tauri::command]
+pub fn chat_new(state: State<AppState>) -> Result<(), String> {
+    service::<ChatService>(&state)?.new_chat();
+    Ok(())
+}
+
+/// The chat history, newest first; only the chats that mention `query` when it is given.
+#[tauri::command]
+pub fn chat_history(
+    state: State<AppState>,
+    query: Option<String>,
+) -> Result<Vec<ChatSummary>, String> {
+    Ok(service::<ChatService>(&state)?.history(query.as_deref().unwrap_or("")))
+}
+
+#[tauri::command]
+pub fn chat_saved(state: State<AppState>, id: u64) -> Result<Option<SavedChat>, String> {
+    Ok(service::<ChatService>(&state)?.saved_chat(id))
+}
+
+#[tauri::command]
+pub fn chat_delete(state: State<AppState>, id: u64) -> Result<(), String> {
+    service::<ChatService>(&state)?.delete_chat(id);
+    Ok(())
+}
+
+/// Brings a conversation from the history back into the bubble and opens it.
+#[tauri::command]
+pub fn chat_resume(app: AppHandle, state: State<AppState>, id: u64) -> Result<(), String> {
+    if !service::<ChatService>(&state)?.resume(id) {
+        return Err("That chat is no longer in the history.".into());
+    }
+    let _ = app.emit(crate::tray::CHAT_OPEN_EVENT, ());
+    if let Some(win) = crate::overlay::window(&app) {
+        let _ = win.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn history_open(app: AppHandle) -> Result<(), String> {
+    crate::history_window::open(&app).map_err(|e| e.to_string())
 }
 
 // --- overlay window ---

@@ -4,6 +4,7 @@
 mod assistant;
 mod bridge;
 mod github;
+mod history_window;
 mod overlay;
 mod projects;
 mod settings_window;
@@ -153,6 +154,12 @@ pub fn run() {
             bridge::chat_view,
             bridge::chat_send,
             bridge::chat_acknowledge,
+            bridge::chat_new,
+            bridge::chat_history,
+            bridge::chat_saved,
+            bridge::chat_delete,
+            bridge::chat_resume,
+            bridge::history_open,
             bridge::overlay_fit,
             bridge::overlay_hit_regions,
             bridge::menu_action,

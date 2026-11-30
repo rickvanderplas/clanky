@@ -173,6 +173,10 @@ pub mod table {
     pub const DECISIONS: &str = "decisions";
     /// Append only.
     pub const CHAT_LINES: &str = "chat_lines";
+    /// Conversations from the chat bubble: title and times, private to their owner.
+    pub const CHATS: &str = "chats";
+    /// Append only; the messages of [`CHATS`].
+    pub const CHAT_MESSAGES: &str = "chat_messages";
 
     /// Shared settings (ADR 0004 section 1); the record id comes from
     /// [`super::setting_record`].
@@ -180,7 +184,10 @@ pub mod table {
 
     /// Tables whose records are only ever added, so they never conflict.
     pub fn append_only(table: &str) -> bool {
-        matches!(table, ARTIFACT_VERSIONS | THREAD_MESSAGES | CHAT_LINES)
+        matches!(
+            table,
+            ARTIFACT_VERSIONS | THREAD_MESSAGES | CHAT_LINES | CHAT_MESSAGES
+        )
     }
 }
 

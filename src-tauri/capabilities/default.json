@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permissions for the overlay, settings, projects and workspace windows.",
+  "description": "Permissions for the overlay, settings, projects, workspace and chat history windows.",
   "windows": [
     "settings",
     "projects",
     "workspace",
+    "history",
     "main"
   ],
   "permissions": [

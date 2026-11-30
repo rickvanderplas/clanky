@@ -1,9 +1,0 @@
-name: Probe
-on: pull_request
-permissions:
-  contents: read
-jobs:
-  plain:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo ok

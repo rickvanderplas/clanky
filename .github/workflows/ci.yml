@@ -73,7 +73,9 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # A hung test fails the job with its log instead of running for hours.
       - name: Test
+        timeout-minutes: 15
         run: cargo test --workspace --locked
 
       # Every run produces a downloadable dev build, versioned by commit.

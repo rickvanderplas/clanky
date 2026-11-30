@@ -21,6 +21,7 @@
 
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::artifact::{self, ArtifactService, ArtifactStore, InMemoryArtifacts};
+use crate::confirm::Confirmations;
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Principal, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
@@ -709,7 +710,11 @@ impl Module for AgentModule {
                 chat.say(Reply::text(u.text.clone()));
             });
         }
+        // Tools that need a yes from the person ask through this; the shell installs the
+        // prompt.
+        let confirmations = Arc::new(Confirmations::new());
         let settings = ctx.settings.clone();
+        let confirm = confirmations.clone();
         let (tools, dir, mem, projs, thr, use_, pc) = (
             self.tools.clone(),
             directory.clone(),
@@ -725,6 +730,7 @@ impl Module for AgentModule {
                     let mut agent =
                         Agent::new(provider.clone(), tools.clone(), dir.clone(), mem.clone())
                             .with_projects(projs.clone())
+                            .with_confirmer(confirm.clone())
                             .with_usage(use_.clone())
                             .with_config(AgentConfig {
                                 persona: non_empty(settings.get("persona", String::new()))
@@ -756,6 +762,7 @@ impl Module for AgentModule {
         ctx.provide(Arc::new(connections))?;
 
         ctx.provide(self.tools.clone())?;
+        ctx.provide(confirmations)?;
         ctx.provide(directory)?;
         ctx.provide(Arc::new(profiles))?;
         ctx.provide(projects)?;

@@ -10,6 +10,7 @@
 
 pub mod agent;
 pub mod artifact;
+pub mod confirm;
 pub mod connections;
 pub mod identity;
 pub mod memory;
@@ -27,7 +28,10 @@ pub mod usage;
 
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
-pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
+pub use confirm::Confirmations;
+pub use connections::{
+    ConnectionsService, ConnectionsUpdate, ConnectionsView, Keychain, MemorySecrets, SecretStore,
+};
 pub use identity::{Assurance, Directory, Formality, Principal, Role, User, UserId};
 pub use memory::{InMemoryStore, Memory, MemoryStore, Origin, Scope, UserScope};
 pub use message::{Message, ToolCall};

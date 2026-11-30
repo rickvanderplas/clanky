@@ -1,0 +1,19 @@
+[package]
+name = "clanky-tools"
+description = "Clanky's assistant tools: web, search, opening things, clipboard, files, reminders and the shell."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clanky-core.workspace = true
+clanky-agent.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "2", features = ["json"] }
+html2text = "0.14"
+arboard = { version = "3", default-features = false }
+open = "5"
+trash = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }

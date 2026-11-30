@@ -25,5 +25,5 @@ pub use backend::{BackendError, CodingBackend, Run, RunSink, RunSpec};
 pub use context::ProjectContext;
 pub use event::{PermissionAnswer, PermissionRequest, TaskEvent, TaskState};
 pub use module::CodeModule;
-pub use service::{CodeService, StartTask, TaskId, TaskInfo};
+pub use service::{CodeService, PullRequestDraft, StartTask, TaskId, TaskInfo};
 pub use summary::{Facts, Risk, RunSummary};

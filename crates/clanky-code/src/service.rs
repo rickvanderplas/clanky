@@ -53,6 +53,18 @@ pub struct TaskInfo {
     pub session: Option<String>,
     /// For an active task: the permission requests waiting for an answer.
     pub waiting: Vec<PermissionRequest>,
+    /// The pull request opened for an accepted task.
+    pub pull_request: Option<String>,
+}
+
+/// What a pull request for an accepted task is made of.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullRequestDraft {
+    /// The repository the task branch lives in.
+    pub repo: PathBuf,
+    pub branch: String,
+    pub title: String,
+    pub body: String,
 }
 
 fn as_string<S: serde::Serializer>(v: &u64, s: S) -> Result<S::Ok, S::Error> {
@@ -89,6 +101,7 @@ struct Task {
     driving: Mutex<bool>,
     /// Set while the task moves to another agent; the old run's end is not a failure.
     switching: std::sync::atomic::AtomicBool,
+    pull_request: Mutex<Option<String>>,
 }
 
 struct Inner {
@@ -260,6 +273,7 @@ impl CodeService {
             mcp_token: Mutex::default(),
             driving: Mutex::new(true),
             switching: Default::default(),
+            pull_request: Mutex::default(),
         });
         self.inner.tasks.lock().unwrap().insert(id, task.clone());
         self.emit(
@@ -597,6 +611,36 @@ impl CodeService {
         Ok(wt.branch)
     }
 
+    /// The branch, title and body for a pull request of an accepted task.
+    pub fn pull_request_draft(
+        &self,
+        who: &Principal,
+        id: TaskId,
+    ) -> Result<PullRequestDraft, String> {
+        let task = self.owned(who, id)?;
+        if state(&task) != TaskState::Accepted {
+            return Err("accept the changes first".into());
+        }
+        let wt = task.worktree.lock().unwrap().clone().ok_or("no branch")?;
+        let summary = task.log.lock().unwrap().iter().rev().find_map(|e| match e {
+            TaskEvent::Finished { summary } => Some(summary.clone()),
+            _ => None,
+        });
+        Ok(PullRequestDraft {
+            repo: wt.repo,
+            branch: wt.branch,
+            title: pull_request_title(&task.goal),
+            body: pull_request_body(&task.goal, summary.as_deref()),
+        })
+    }
+
+    /// Remembers the pull request opened for a task.
+    pub fn set_pull_request(&self, who: &Principal, id: TaskId, url: &str) -> Result<(), String> {
+        let task = self.owned(who, id)?;
+        *task.pull_request.lock().unwrap() = Some(url.to_string());
+        Ok(())
+    }
+
     /// Discards the work: worktree and branch.
     pub fn reject(&self, who: &Principal, id: TaskId) -> Result<(), String> {
         let task = self.owned(who, id)?;
@@ -696,6 +740,37 @@ fn state(task: &Task) -> TaskState {
     *task.state.lock().unwrap()
 }
 
+/// The first line of the request, short enough for a title.
+fn pull_request_title(goal: &str) -> String {
+    let line = goal
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("Changes");
+    if line.chars().count() <= 72 {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(71).collect();
+    format!("{}…", cut.trim_end())
+}
+
+fn pull_request_body(goal: &str, summary: Option<&summary::RunSummary>) -> String {
+    let mut body = String::new();
+    if let Some(s) = summary {
+        if !s.what_changed.trim().is_empty() {
+            body.push_str(&format!("## What changed\n\n{}\n\n", s.what_changed.trim()));
+        }
+        if !s.why.trim().is_empty() {
+            body.push_str(&format!("## Why\n\n{}\n\n", s.why.trim()));
+        }
+        if !s.risk_line.trim().is_empty() {
+            body.push_str(&format!("## Risk\n\n{}\n\n", s.risk_line.trim()));
+        }
+    }
+    body.push_str(&format!("## Request\n\n{}\n", goal.trim()));
+    body
+}
+
 fn info(t: &Task) -> TaskInfo {
     let (branch, worktree) = match t.worktree.lock().unwrap().as_ref() {
         Some(w) => (Some(w.branch.clone()), Some(w.path.clone())),
@@ -718,6 +793,7 @@ fn info(t: &Task) -> TaskInfo {
             .values()
             .map(|(r, _)| r.clone())
             .collect(),
+        pull_request: t.pull_request.lock().unwrap().clone(),
     }
 }
 
@@ -1066,5 +1142,18 @@ mod tests {
         assert_eq!(svc.info(&owner, id).unwrap().state, TaskState::Rejected);
         project.sources.clear();
         assert!(start(owner, project).unwrap_err().contains("no repository"));
+    }
+
+    #[test]
+    fn pull_request_title_and_body() {
+        assert_eq!(
+            pull_request_title("\n  Fix the export button\nMore detail"),
+            "Fix the export button"
+        );
+        let long = "a".repeat(100);
+        let title = pull_request_title(&long);
+        assert_eq!(title.chars().count(), 72);
+        assert!(title.ends_with('…'));
+        assert_eq!(pull_request_body("Do it", None), "## Request\n\nDo it\n");
     }
 }

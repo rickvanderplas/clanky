@@ -8,7 +8,7 @@ import { Avatar } from "./avatar";
 import { toolsSection } from "./settings-tools";
 import { toolsApi, type ToolsView } from "./tools-api";
 import { contextMenu, type MenuEntry } from "./contextmenu";
-import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type Profile, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type GitHubView, type LimitWindow, type ModuleStatus, type Preferences, type Profile, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
 /** `claude --model` aliases; each picks the latest model of its kind. */
 const CLI_MODELS: [string, string][] = [["", "Default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
@@ -19,7 +19,7 @@ const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
   { id: "general", label: "General", subtitle: "How Clanky starts and behaves on your desktop." },
   { id: "look", label: "Appearance", subtitle: "How big Clanky is and how smoothly he moves." },
   { id: "chat", label: "Chat", subtitle: "When and how Clanky talks to you." },
-  { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with." },
+  { id: "connections", label: "Connections", subtitle: "Which model Clanky thinks with, and the accounts it works in." },
   { id: "tools", label: "Tools", subtitle: "What Clanky may do on the web and on this computer." },
   { id: "sync", label: "Sync", subtitle: "Keep projects, memory, conversations, artifacts and settings the same on all your devices. Each device keeps its own copy and works offline." },
   { id: "usage", label: "Usage", subtitle: "What Clanky and its agents used, and how close you are to your Claude Code limits." },
@@ -545,6 +545,123 @@ async function boot() {
     if (section === "connections") void render();
   };
 
+  let gh: GitHubView | null = null;
+  let ghError = "";
+  let ghPoll: number | undefined;
+
+  const github = async (call: () => Promise<GitHubView>) => {
+    try {
+      gh = await call();
+      ghError = "";
+    } catch (err) {
+      ghError = String(err);
+    }
+    watchSignIn();
+    if (section === "connections") void render();
+  };
+
+  /** While a sign-in waits for GitHub, check every two seconds whether it finished. */
+  function watchSignIn() {
+    if (gh?.sign_in && ghPoll === undefined) {
+      ghPoll = window.setInterval(async () => {
+        const next = await api.github().catch(() => gh);
+        const changed = JSON.stringify(next?.account) !== JSON.stringify(gh?.account) || !next?.sign_in || next.error !== gh?.error;
+        gh = next;
+        if (!gh?.sign_in) {
+          window.clearInterval(ghPoll);
+          ghPoll = undefined;
+        }
+        if (changed && section === "connections") void render();
+      }, 2000);
+    }
+  }
+
+  function githubGroup(g: GitHubView): HTMLElement[] {
+    const rows = el("div", { class: "rows" });
+    if (g.account) {
+      const how = g.account.via === "app" ? "Through the Clanky GitHub App." : "With a personal access token.";
+      rows.append(
+        row(
+          `Signed in as ${g.account.login}`,
+          `${how} The token stays in the system keychain on this device.`,
+          el("div", { class: "controls" }, el("span", { class: "state on" }, "Connected"), button("Sign out", () => void github(api.githubSignOut), true)),
+        ),
+      );
+      if (g.install_url) {
+        rows.append(
+          row(
+            "Repositories",
+            "Clanky can only reach repositories where the app is installed.",
+            button("Choose repositories", () => void api.githubOpen(g.install_url!).catch((e) => ((ghError = String(e)), render())), true),
+          ),
+        );
+      }
+    } else if (g.sign_in) {
+      const s = g.sign_in;
+      rows.append(
+        el(
+          "div",
+          { class: "pair-box msg-in" },
+          el(
+            "div",
+            { class: "pair-code" },
+            el("span", { class: "row-desc" }, "Your code"),
+            Object.assign(el("span", { class: "pair-value" }, s.user_code), { ariaLabel: `Code ${s.user_code.split("").join(" ")}` }),
+            el("span", { class: "row-desc" }, `Copied. Expires in ${Math.max(1, Math.round(s.expires_in / 60))} minutes.`),
+          ),
+          el(
+            "div",
+            { class: "gh-wait" },
+            el("p", {}, "GitHub opened in your browser. Paste the code there and approve Clanky."),
+            el("span", { class: "row-desc", role: "status" }, el("span", { class: "spin-dot", ariaHidden: "true" }), "Waiting for GitHub"),
+          ),
+          el(
+            "div",
+            { class: "controls" },
+            button("Open GitHub again", () => void api.githubOpen(s.verification_uri), true),
+            el("button", { type: "button", class: "link-btn", onclick: () => void github(api.githubCancel) }, "Cancel"),
+          ),
+        ),
+      );
+    } else {
+      const signIn = button("Sign in with GitHub", () => void github(api.githubSignIn));
+      signIn.disabled = !g.app_ready;
+      rows.append(
+        row(
+          "Account",
+          g.app_ready
+            ? "Lets Clanky read your repositories, push the branches it makes and open pull requests. Your token stays in the system keychain."
+            : "This build has no Clanky GitHub App yet. Use a token for now.",
+          signIn,
+        ),
+      );
+      const token = textField("gh-token", "", "github_pat_...", () => {}, "password");
+      token.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") save.click();
+      });
+      const save = button("Save", () => void github(() => api.githubSetToken(token.value)), true);
+      rows.append(
+        row(
+          "Or use a token",
+          "A fine-grained personal access token with contents, pull requests and issues.",
+          el("div", { class: "controls" }, token, save),
+          "gh-token",
+        ),
+      );
+    }
+    const problem = ghError || g.error;
+    return [
+      el("h2", { class: "group" }, "GitHub"),
+      rows,
+      ...(problem ? [el("p", { class: "form-error", role: "alert" }, problem)] : []),
+      el(
+        "p",
+        { class: "row-desc" },
+        "Coding runs never get the token: Clanky itself pushes, and only branches it made. Like API keys, the GitHub sign-in is not synced, so sign in on each device.",
+      ),
+    ];
+  }
+
   function connections(c: ConnectionsView): HTMLElement[] {
     const using = c.active
       ? `Using ${PROVIDER_NAME[c.active]}.`
@@ -923,7 +1040,7 @@ async function boot() {
       section === "general" ? general()
       : section === "look" ? look()
       : section === "chat" ? chat(profile ?? (profile = await api.profile()))
-      : section === "connections" ? connections(conn ?? (conn = await api.connections()))
+      : section === "connections" ? [...connections(conn ?? (conn = await api.connections())), ...githubGroup(gh ?? (gh = await api.github()))]
       : section === "tools" ? toolsSection({ el, row, toggle, segmented, textField, button }, tools ?? (tools = await toolsApi.view()), toolsError, (call) => void changeTools(call))
       : section === "sync" ? syncSection(sync ?? (await loadSync(), sync!))
       : section === "usage" ? usage(usageReport ?? (usageReport = await api.usageReport(usageDays)))

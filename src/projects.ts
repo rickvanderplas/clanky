@@ -43,6 +43,15 @@ const SECTIONS: [Section, string][] = [
 
 const ADD_KINDS: [SourceKind, string, { label: string; placeholder: string; hint: string }][] = [
   [
+    "github",
+    "GitHub",
+    {
+      label: "Repository",
+      placeholder: "owner/name",
+      hint: "Cloned to ~/code on this device and linked as the project's repository. Private repositories need you signed in to GitHub in Settings, Connections.",
+    },
+  ],
+  [
     "local",
     "Local folder",
     {
@@ -84,7 +93,8 @@ const ORIGIN_LABEL = {
   person: "Edited by you",
 } as const;
 
-const SOURCE_KINDS: ["repo" | "folder" | "file", string][] = [
+const SOURCE_KINDS: ["repo" | "folder" | "file" | "github", string][] = [
+  ["github", "GitHub repository"],
   ["repo", "Repository"],
   ["folder", "Folder"],
   ["file", "File"],
@@ -697,16 +707,18 @@ async function boot() {
         const path = el("input", {
           class: "field",
           type: "text",
-          placeholder: "Path on this computer",
-          ariaLabel: "Path",
+          placeholder: "owner/name",
+          ariaLabel: "Location",
           autocomplete: "off",
           spellcheck: false,
         });
+        kind.addEventListener("change", () => (path.placeholder = kind.value === "github" ? "owner/name" : "Path on this computer"));
         const note = el("span", { class: "error" });
         const commit = async () => {
           if (!path.value.trim()) return;
+          note.textContent = kind.value === "github" ? "Cloning…" : "";
           try {
-            await api.addSource(p.id, kind.value as "repo" | "folder" | "file", path.value.trim());
+            await api.addSource(p.id, kind.value as "repo" | "folder" | "file" | "github", path.value.trim());
             await open(p.id);
           } catch (e) {
             note.textContent = String(e);
@@ -1252,7 +1264,7 @@ async function boot() {
 
   function sourcesSettings(s: ProjectSettings, locked: boolean, note: string): Child[] {
     const adding = el("div", { class: "stack" });
-    const addButton = button("Add source", () => openAdd("local"), "btn quiet");
+    const addButton = button("Add source", () => openAdd("github"), "btn quiet");
     addButton.disabled = locked;
 
     const openAdd = (kind: SourceKind) => {
@@ -1260,11 +1272,14 @@ async function boot() {
       const value = el("input", { class: "field", id: "newsrc", placeholder: cfg.placeholder, autocomplete: "off", spellcheck: false });
       const err = el("span", { class: "error" });
       const add = button("Add", async () => {
+        add.disabled = true;
+        err.textContent = kind === "github" ? "Cloning…" : "";
         try {
           await api.putSource(s.id, s.sources.length, kind, value.value, false);
           await reloadSettings();
         } catch (e) {
           err.textContent = String(e);
+          add.disabled = false;
         }
       });
       add.disabled = true;
@@ -1297,8 +1312,8 @@ async function boot() {
     };
 
     const kindOf = (label: string): SourceKind =>
-      label === "Web page" ? "web" : label === "Repository" ? "repo" : label === "File" ? "file" : "folder";
-    const badge = (label: string) => (label === "Web page" ? "W" : label === "Repository" ? "G" : label === "File" ? "F" : "D");
+      label === "Web page" ? "web" : label === "Repository" || label === "GitHub repository" ? "repo" : label === "File" ? "file" : "folder";
+    const badge = (label: string) => (label === "Web page" ? "W" : label.endsWith("epository") ? "G" : label === "File" ? "F" : "D");
 
     const rows = s.sources.map((src, i) => {
       const row = el("div", { class: "set-row" });
@@ -1352,7 +1367,10 @@ async function boot() {
             button("Remove", async () => {
               try {
                 await api.removeSource(s.id, i);
-                removedSource = { project: s.id, index: i, kind: kindOf(src.kind), path: src.path, name: src.name };
+                removedSource =
+                  src.kind === "GitHub repository"
+                    ? { project: s.id, index: i, kind: "github", path: src.name, name: src.name }
+                    : { project: s.id, index: i, kind: kindOf(src.kind), path: src.path, name: src.name };
                 await reloadSettings();
               } catch (e) {
                 error = String(e);

@@ -198,6 +198,16 @@ fn runner_label(t: &Thread) -> String {
 
 fn source_view(s: &Source) -> SourceView {
     let (kind, path) = match s {
+        Source::Repo {
+            path,
+            remote: Some(remote),
+        } if remote.starts_with("github.com/") => {
+            return SourceView {
+                kind: "GitHub repository",
+                name: remote.trim_start_matches("github.com/").to_string(),
+                path: path.display().to_string(),
+            }
+        }
         Source::Repo { path, .. } => ("Repository", path),
         Source::Folder { path } => ("Folder", path),
         Source::File { path } => ("File", path),
@@ -381,6 +391,15 @@ pub fn project_update(
     Ok(())
 }
 
+/// [`parse_source`], plus "github": `owner/name`, cloned into `~/code/<name>`.
+fn source_from(state: &State<'_, AppState>, kind: &str, text: &str) -> Result<Source, String> {
+    if kind == "github" {
+        crate::github::clone_source(state, text)
+    } else {
+        parse_source(kind, text)
+    }
+}
+
 /// A source from the settings form. `kind` is "repo", "folder", "file", "web", or
 /// "local": a folder on this device, linked as a repository when it is a git checkout.
 fn parse_source(kind: &str, text: &str) -> Result<Source, String> {
@@ -516,9 +535,10 @@ pub fn project_settings(state: State<AppState>, id: u64) -> Result<ProjectSettin
 
 /// Puts a source at `index`: in place of the one there (`replace`), or before it, which
 /// is how a removal is undone.
+/// Async: a GitHub repository is cloned first.
 #[tauri::command]
-pub fn project_put_source(
-    state: State<AppState>,
+pub async fn project_put_source(
+    state: State<'_, AppState>,
     id: u64,
     index: usize,
     kind: String,
@@ -526,7 +546,7 @@ pub fn project_put_source(
     replace: bool,
 ) -> Result<(), String> {
     let who = me(&state)?;
-    let source = parse_source(&kind, &path)?;
+    let source = source_from(&state, &kind, &path)?;
     service::<ProjectService>(&state)?
         .put_source(&who, ProjectId(id), index, source, replace)
         .map(|_| ())
@@ -577,16 +597,16 @@ pub fn project_delete(state: State<AppState>, id: u64) -> Result<(), String> {
     delete_project(&state, &who, ProjectId(id))
 }
 
-/// `kind` is "repo", "folder" or "file".
+/// `kind` is "repo", "folder", "file", "local", "web" or "github": clones the repository into `~/code/<name>` first. Async: a clone takes a while.
 #[tauri::command]
-pub fn project_add_source(
-    state: State<AppState>,
+pub async fn project_add_source(
+    state: State<'_, AppState>,
     id: u64,
     kind: String,
     path: String,
 ) -> Result<(), String> {
     let who = me(&state)?;
-    let source = parse_source(&kind, &path)?;
+    let source = source_from(&state, &kind, &path)?;
     service::<ProjectService>(&state)?
         .add_source(&who, ProjectId(id), source)
         .map(|_| ())

@@ -603,6 +603,7 @@ dependencies = [
  "clanky-agent",
  "clanky-code",
  "clanky-core",
+ "clanky-github",
  "clanky-sync",
  "clanky-tools",
  "keyring",
@@ -650,6 +651,17 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "clanky-github"
+version = "0.1.0"
+dependencies = [
+ "clanky-agent",
+ "clanky-core",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

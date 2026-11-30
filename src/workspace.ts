@@ -21,6 +21,7 @@ import {
 } from "./bridge";
 import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
+import { isAppName } from "./bridge";
 
 const STATE_LABEL: Record<TaskState, string> = {
   starting: "Starting",
@@ -153,6 +154,12 @@ interface Page {
   diffs: Map<number, DiffFile[]>;
   error: string | null;
   busy: boolean;
+  /** The repository menu is open. */
+  menu: boolean;
+  /** A repository panel in place of the review. */
+  manage: "change" | "rename" | "remove" | null;
+  /** A line after a repository change, with a way back. */
+  note: { text: string; undo: (() => Promise<void>) | null } | null;
 }
 
 const page: Page = {
@@ -166,6 +173,9 @@ const page: Page = {
   diffs: new Map(),
   error: null,
   busy: false,
+  menu: false,
+  manage: null,
+  note: null,
 };
 
 const $ = <T extends HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -213,6 +223,8 @@ function render(): void {
     scheduled = false;
     renderTitle();
     renderNav();
+    renderRepo();
+    renderManage();
     renderReview();
     renderConsole();
     renderChat();
@@ -222,10 +234,195 @@ function render(): void {
 
 function renderTitle(): void {
   const project = page.overview.projects.find((p) => p.id === page.project);
-  $(".title-project").textContent = project?.name ?? "";
+  // The stylised "Clanky" already leads the title bar; a project called Clanky isn't repeated.
+  $(".title-project").textContent = project && !isAppName(project.name) ? project.name : "";
   const branch = currentTask()?.branch;
   $(".title-branch").hidden = !branch;
   $(".branch-name").textContent = branch ?? "";
+}
+
+function currentProject() {
+  return page.overview.projects.find((p) => p.id === page.project);
+}
+
+const ICON_MORE = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+
+/** The project's repository under the project picker, with its menu. */
+function renderRepo(): void {
+  const row = $(".repo-row");
+  const p = currentProject();
+  row.hidden = !p;
+  if (!p) return;
+  const item = (text: string, click: () => void, danger = false) => {
+    const b = button(text, `menu-item${danger ? " danger" : ""}`, () => {
+      page.menu = false;
+      click();
+    });
+    b.setAttribute("role", "menuitem");
+    return b;
+  };
+  const panel = (kind: "change" | "rename" | "remove") => () => {
+    page.manage = kind;
+    page.note = null;
+    render();
+  };
+  const more = button("", "btn-outline more", () => {
+    page.menu = !page.menu;
+    render();
+  });
+  more.append(svg(ICON_MORE));
+  more.setAttribute("aria-label", `Manage ${p.name}`);
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", String(page.menu));
+  more.disabled = !p.can_manage;
+  const menu = el("div", { class: "menu" });
+  menu.setAttribute("role", "menu");
+  menu.hidden = !page.menu;
+  menu.append(
+    item(p.repo ? "Change repository…" : "Link a repository…", panel("change")),
+    item("Rename in workspace", panel("rename")),
+  );
+  if (p.repo) {
+    menu.append(
+      item("Open folder", () => void act(() => api.codeOpenFolder(p.id))),
+      item("Fetch from remote", () =>
+        void act(async () => {
+          page.note = { text: await api.codeFetch(p.id), undo: null };
+        }),
+      ),
+      el("div", { class: "menu-rule" }),
+      item("Remove from workspace…", panel("remove"), true),
+    );
+  }
+  row.replaceChildren(
+    el(
+      "div",
+      { class: "repo-text" },
+      el("span", { class: "repo-name" }, p.repo ? baseName(p.repo) : "No repository"),
+      el("span", { class: "sess-meta" }, p.remote ?? (p.repo ? "No remote" : "Link one to start coding")),
+    ),
+    more,
+    menu,
+  );
+}
+
+let drawnManage = "";
+
+/** Change, rename or remove, in place of the review. */
+function renderManage(): void {
+  const box = $(".manage");
+  const p = currentProject();
+  const on = !!p && page.manage !== null;
+  box.hidden = !on && !page.note;
+  for (const part of [".tabs:not(.console-tabs)", ".review", ".console"]) $(part).hidden = on;
+  if (!p) return;
+  // Redraw only when something here changed, so typing survives live agent events.
+  const key = JSON.stringify([p.id, p.name, p.repo, page.manage, page.note?.text]);
+  if (key === drawnManage) return;
+  drawnManage = key;
+  const cancel = () => {
+    page.manage = null;
+    render();
+  };
+  const name = p.repo ? baseName(p.repo) : p.name;
+  const running = page.overview.tasks.filter((t) => t.project === p.id && ACTIVE.includes(t.state)).length;
+  const noteLine = page.note
+    ? el(
+        "div",
+        { class: "manage-note" },
+        el("span", {}, page.note.text),
+        ...(page.note.undo
+          ? [
+              button("Undo", "btn-text", () => {
+                const undo = page.note!.undo!;
+                page.note = null;
+                void act(undo);
+              }),
+            ]
+          : []),
+      )
+    : null;
+  if (!on) {
+    box.replaceChildren(...(noteLine ? [noteLine] : []));
+    return;
+  }
+  const parts: (Node | string)[] = [];
+  if (page.manage === "change") {
+    const value = el("input", { class: "field", id: "ch-path", placeholder: "~/code/other-repo", autocomplete: "off", spellcheck: false });
+    const go = button("Switch repository", "btn-copper", () =>
+      void act(async () => {
+        const old = p.repo;
+        await api.codeSetRepo(p.id, value.value);
+        page.manage = null;
+        page.note = {
+          text: old ? `Switched to ${baseName(value.value.trim())}. The old folder is still on disk.` : `Linked ${baseName(value.value.trim())}.`,
+          undo: async () => api.codeSetRepo(p.id, old ?? ""),
+        };
+      }),
+    );
+    go.disabled = true;
+    value.addEventListener("input", () => (go.disabled = !value.value.trim()));
+    const warn = el("div", { class: "warn" }, el("div", { class: "warn-title" }, "Before switching"));
+    if (p.repo) warn.append(el("div", {}, "Changes that are not committed stay in the old folder on disk."));
+    if (running) warn.append(el("div", {}, `${plural(running, "running task")} use${running === 1 ? "s" : ""} this repository. Clanky stops ${running === 1 ? "it" : "them"}; the log stays readable.`));
+    parts.push(
+      el("h3", {}, p.repo ? `Change repository for ${name}` : `Link a repository to ${p.name}`),
+      el("p", { class: "hint" }, "Point this workspace at another repository. Chats, memory and artifacts stay with the project."),
+      el("label", { class: "lbl", htmlFor: "ch-path" }, "Folder on this device"),
+      value,
+      ...(warn.childElementCount > 1 ? [warn] : []),
+      el("div", { class: "buttons" }, go, button("Cancel", "btn-text", cancel)),
+    );
+    setTimeout(() => value.focus());
+  } else if (page.manage === "rename") {
+    const value = el("input", { class: "field", value: p.name, autocomplete: "off" });
+    value.setAttribute("aria-label", "Label");
+    const save = button("Save", "btn-copper", () =>
+      void act(async () => {
+        const old = p.name;
+        await api.codeRenameProject(p.id, value.value.trim());
+        page.manage = null;
+        page.note = { text: "Renamed in this workspace.", undo: async () => api.codeRenameProject(p.id, old) };
+      }),
+    );
+    value.addEventListener("input", () => (save.disabled = !value.value.trim()));
+    parts.push(
+      el("h3", {}, "Rename in workspace"),
+      el("p", { class: "hint" }, "Only the label in Clanky changes. The folder and remote keep their names."),
+      value,
+      el("div", { class: "buttons" }, save, button("Cancel", "btn-text", cancel)),
+    );
+  } else {
+    const path = p.repo ?? "";
+    const list = el(
+      "ul",
+      {},
+      el("li", {}, "The folder ", el("span", { class: "code" }, path), " and its git history stay on disk."),
+      el("li", {}, "It is also removed from the project's sources. Memory about it stays."),
+    );
+    if (running) list.append(el("li", {}, `${plural(running, "running task")} in this repository ${running === 1 ? "is" : "are"} stopped. The log stays readable.`));
+    parts.push(
+      el("h3", {}, `Remove ${name} from the workspace?`),
+      el(
+        "div",
+        { class: "danger-box" },
+        list,
+        el(
+          "div",
+          { class: "buttons" },
+          button("Remove from workspace", "btn-danger", () =>
+            void act(async () => {
+              await api.codeSetRepo(p.id, "");
+              page.manage = null;
+              page.note = { text: `Removed ${name} from the workspace. Folder kept at ${path}.`, undo: async () => api.codeSetRepo(p.id, path) };
+            }),
+          ),
+          button("Cancel", "btn-text", cancel),
+        ),
+      ),
+    );
+  }
+  box.replaceChildren(...parts, ...(noteLine ? [noteLine] : []));
 }
 
 function renderNav(): void {
@@ -785,6 +982,9 @@ async function boot(): Promise<void> {
   $<HTMLSelectElement>("#project").addEventListener("change", (e) => {
     const value = (e.target as HTMLSelectElement).value;
     page.project = value === "add" ? null : value;
+    page.manage = null;
+    page.menu = false;
+    page.note = null;
     void selectTask(null);
   });
   const addRepo = () =>
@@ -808,6 +1008,19 @@ async function boot(): Promise<void> {
       render();
     });
   }
+  document.addEventListener("click", (e) => {
+    if (page.menu && !(e.target as Element).closest(".repo-row")) {
+      page.menu = false;
+      render();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (page.menu) page.menu = false;
+    else if (page.manage) page.manage = null;
+    else return;
+    render();
+  });
   const composer = $<HTMLTextAreaElement>("#composer");
   composer.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {

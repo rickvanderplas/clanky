@@ -72,6 +72,10 @@ pub struct ClaudeCliStatus {
     pub installed: bool,
     /// From `claude auth status`; `None` when it could not be checked.
     pub logged_in: Option<bool>,
+    /// `--model`: an alias such as `opus` or a full model id; empty uses the CLI default.
+    pub model: String,
+    /// `--effort`: one of [`CLI_EFFORTS`]; empty uses the CLI default.
+    pub effort: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -110,7 +114,12 @@ pub struct ConnectionsUpdate {
     pub anthropic_model: Option<String>,
     pub local_base_url: Option<String>,
     pub local_model: Option<String>,
+    pub claude_cli_model: Option<String>,
+    pub claude_cli_effort: Option<String>,
 }
+
+/// Effort levels `claude --effort` accepts.
+pub const CLI_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 pub const PROVIDERS: &[&str] = &["auto", "claude-cli", "anthropic", "openai-compatible"];
 
@@ -174,6 +183,8 @@ impl ConnectionsService {
             claude_cli: ClaudeCliStatus {
                 installed,
                 logged_in: program.as_deref().and_then(cli_logged_in),
+                model: self.settings.get("claude_cli_model", String::new()),
+                effort: self.settings.get("claude_cli_effort", String::new()),
             },
             anthropic: AnthropicStatus {
                 key_saved: self.secrets.get(ANTHROPIC_KEY).is_some(),
@@ -200,10 +211,17 @@ impl ConnectionsService {
             let stored = if p == "auto" { String::new() } else { p };
             data.insert("provider".into(), Value::String(stored));
         }
+        if let Some(e) = &change.claude_cli_effort {
+            if !e.is_empty() && !CLI_EFFORTS.contains(&e.as_str()) {
+                return Err(format!("unknown effort \"{e}\""));
+            }
+        }
         for (key, value) in [
             ("anthropic_model", change.anthropic_model),
             ("local_base_url", change.local_base_url),
             ("local_model", change.local_model),
+            ("claude_cli_model", change.claude_cli_model),
+            ("claude_cli_effort", change.claude_cli_effort),
         ] {
             if let Some(v) = value {
                 data.insert(key.into(), Value::String(v.trim().to_string()));
@@ -360,6 +378,28 @@ mod tests {
         assert!(s
             .update(ConnectionsUpdate {
                 provider: Some("nope".into()),
+                ..ConnectionsUpdate::default()
+            })
+            .is_err());
+    }
+
+    #[test]
+    fn claude_code_model_and_effort_are_saved_and_checked() {
+        let (s, _) = service();
+        let v = s
+            .update(ConnectionsUpdate {
+                claude_cli_model: Some(" opus ".into()),
+                claude_cli_effort: Some("high".into()),
+                ..ConnectionsUpdate::default()
+            })
+            .unwrap();
+        assert_eq!(
+            (v.claude_cli.model.as_str(), v.claude_cli.effort.as_str()),
+            ("opus", "high")
+        );
+        assert!(s
+            .update(ConnectionsUpdate {
+                claude_cli_effort: Some("extreme".into()),
                 ..ConnectionsUpdate::default()
             })
             .is_err());

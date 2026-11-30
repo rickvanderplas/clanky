@@ -930,6 +930,7 @@ mod tests {
         let project = Project {
             id: ProjectId(1),
             name: "Clanky".into(),
+            description: String::new(),
             owner: owner.user.clone(),
             instructions: String::new(),
             sources: vec![Source::Repo {

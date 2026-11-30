@@ -12,7 +12,8 @@
 //! | `local_base_url` | `http://localhost:11434/v1` | OpenAI-compatible server (Ollama default) |
 //! | `local_model` | empty | Model name on that server; empty disables the local provider |
 //! | `claude_cli_path` | `claude` | Claude Code executable for the `claude-cli` provider |
-//! | `claude_cli_model` | empty | `--model` for Claude Code, e.g. `opus` |
+//! | `claude_cli_model` | empty | `--model` for Claude Code: an alias such as `opus` or a full model id |
+//! | `claude_cli_effort` | empty | `--effort` for Claude Code: `low` to `max`; empty uses the CLI default |
 //! | `owner_name` | empty | The owner's name; empty means Clanky doesn't know it |
 //! | `owner_address` | empty | What Clanky calls the owner, e.g. a nickname or "sir"; empty uses the name |
 //! | `owner_formality` | `informal` | `informal` (je, du, tu) or `formal` (u, Sie, vous) |
@@ -52,6 +53,7 @@ const SHARED_SETTINGS: &[&str] = &[
     "anthropic_model",
     "effort",
     "claude_cli_model",
+    "claude_cli_effort",
     "owner_name",
     "owner_address",
     "owner_formality",
@@ -514,7 +516,7 @@ pub fn main_provider(
         Arc::new(ClaudeCliProvider::new(ClaudeCliConfig {
             program: found_cli.clone().unwrap_or_else(|| cli_path.clone()),
             model: non_empty(settings.get("claude_cli_model", String::new())),
-            effort: None,
+            effort: non_empty(settings.get("claude_cli_effort", String::new())),
         }))
     };
 

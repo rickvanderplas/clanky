@@ -63,6 +63,24 @@ pub fn follow_spaces(win: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn follow_spaces(_win: &WebviewWindow) {}
 
+/// Shows or hides Clanky on the desktop. Hidden, he keeps running from the tray and his
+/// other windows.
+pub fn set_visible(win: &WebviewWindow, visible: bool) {
+    let result = if visible { win.show() } else { win.hide() };
+    if let Err(e) = result {
+        eprintln!(
+            "[clanky] could not {} Clanky: {e}",
+            if visible { "show" } else { "hide" }
+        );
+        return;
+    }
+    if visible {
+        // Showing the window must not have changed which Spaces it joins, but check once.
+        let shown = win.clone();
+        let _ = win.run_on_main_thread(move || follow_spaces(&shown));
+    }
+}
+
 /// Work area of the window's monitor as (x, y, width, height) in logical px.
 fn work_area(win: &WebviewWindow) -> Option<(f64, f64, f64, f64)> {
     let monitor = win

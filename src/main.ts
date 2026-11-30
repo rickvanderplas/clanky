@@ -246,6 +246,7 @@ async function boot() {
     { label: "Open workspace", run: () => api.openWorkspace() },
     { label: "Open terminal", run: () => api.openTerminal() },
     "-",
+    { label: "Hide Clanky", run: () => api.menuAction("hide") },
     { label: "Stay on top", checked: prefs?.stay_on_top ?? true, run: () => prefs && api.setPrefs({ ...prefs, stay_on_top: !prefs.stay_on_top }).then(applyPrefs) },
     {
       label: "Move to",

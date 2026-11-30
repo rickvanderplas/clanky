@@ -545,6 +545,7 @@ type Stores = (
     Arc<dyn ArtifactStore>,
     Arc<dyn UsageStore>,
     Option<Arc<dyn ThreadStore>>,
+    Option<Arc<SqliteStore>>,
 );
 
 /// Project and thread names for the usage breakdown.
@@ -605,7 +606,14 @@ impl AgentModule {
             match SqliteStore::open(path) {
                 Ok(db) => {
                     let db = Arc::new(db);
-                    return (db.clone(), db.clone(), db.clone(), db.clone(), Some(db));
+                    return (
+                        db.clone(),
+                        db.clone(),
+                        db.clone(),
+                        db.clone(),
+                        Some(db.clone()),
+                        Some(db),
+                    );
                 }
                 Err(e) => eprintln!(
                     "[clanky] agent: cannot open {}: {e}; memories are not saved",
@@ -618,6 +626,7 @@ impl AgentModule {
             Arc::new(InMemoryProjects::new()),
             Arc::new(InMemoryArtifacts::new()),
             Arc::new(InMemoryUsage::default()),
+            None,
             None,
         )
     }
@@ -649,7 +658,12 @@ impl Module for AgentModule {
             LOCAL_CHANNELS,
         ));
         let profiles = ProfileService::new(ctx.settings.clone(), directory.clone());
-        let (memory, project_store, artifact_store, usage_store, thread_store) = self.stores();
+        let (memory, project_store, artifact_store, usage_store, thread_store, database) =
+            self.stores();
+        // The database itself, for sync (ADR 0004).
+        if let Some(db) = database {
+            ctx.provide(db)?;
+        }
         let usage = Arc::new(UsageService::new(usage_store));
         let project_names = project_store.clone();
         self.tools

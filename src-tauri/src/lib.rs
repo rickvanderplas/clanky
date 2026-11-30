@@ -6,6 +6,7 @@ mod bridge;
 mod overlay;
 mod projects;
 mod settings_window;
+mod sync;
 mod tray;
 mod workspace_window;
 
@@ -25,6 +26,8 @@ use tauri_plugin_autostart::ManagerExt;
 /// Shared app state for commands.
 pub struct AppState {
     pub kernel: Mutex<Kernel>,
+    /// Sync with the owner's Clanky server; none without a database.
+    pub sync: Option<std::sync::Arc<sync::SyncService>>,
 }
 
 /// All modules of Clanky. New feature? Add a module to `clanky-core` (or its own crate)
@@ -101,6 +104,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -115,8 +119,10 @@ pub fn run() {
             assistant::install(app.handle(), &kernel);
             bridge::forward_code_events(app.handle(), &kernel);
             let prefs = kernel.services().get::<PreferencesService>();
+            let sync = sync::SyncService::start(app.handle(), &kernel);
             app.manage(AppState {
                 kernel: Mutex::new(kernel),
+                sync,
             });
             if let Some(prefs) = prefs {
                 apply_preferences(app.handle(), None, &prefs.get());
@@ -146,7 +152,9 @@ pub fn run() {
             bridge::chat_acknowledge,
             bridge::overlay_fit,
             bridge::overlay_hit_regions,
-            bridge::overlay_menu,
+            bridge::menu_action,
+            bridge::clipboard_read,
+            bridge::clipboard_write,
             bridge::prefs_get,
             bridge::prefs_set,
             bridge::settings_open,
@@ -172,6 +180,14 @@ pub fn run() {
             projects::project_create,
             projects::project_view,
             projects::project_update,
+            sync::sync_view,
+            sync::sync_connect,
+            sync::sync_now,
+            sync::sync_disconnect,
+            sync::sync_devices,
+            sync::sync_new_code,
+            sync::sync_revoke,
+            sync::sync_rename,
             projects::project_delete,
             projects::project_settings,
             projects::project_put_source,

@@ -42,6 +42,7 @@ pub enum HubError {
     /// Unknown or expired pairing code.
     BadCode,
     NotFound,
+    BadRequest(String),
     Storage(String),
 }
 
@@ -51,6 +52,7 @@ impl std::fmt::Display for HubError {
             Self::Unauthorized => f.write_str("this device is not paired, or was revoked"),
             Self::BadCode => f.write_str("the pairing code is wrong or has expired"),
             Self::NotFound => f.write_str("not found"),
+            Self::BadRequest(why) => f.write_str(why),
             Self::Storage(e) => write!(f, "storage: {e}"),
         }
     }
@@ -273,6 +275,20 @@ impl Hub {
         }
         let db = self.devices.lock().unwrap();
         db.execute("UPDATE devices SET revoked = 1 WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// Renames the calling device, as its owner sees it in the device list.
+    pub fn rename(&self, me: &Device, name: &str) -> Result<(), HubError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(HubError::BadRequest("a device needs a name".into()));
+        }
+        let db = self.devices.lock().unwrap();
+        db.execute(
+            "UPDATE devices SET name = ?1 WHERE id = ?2",
+            params![name.chars().take(60).collect::<String>(), me.id],
+        )?;
         Ok(())
     }
 

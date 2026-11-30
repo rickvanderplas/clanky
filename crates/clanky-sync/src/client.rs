@@ -2,7 +2,7 @@
 
 use crate::protocol::{
     DeviceInfo, ErrorBody, PairRequest, PairResponse, PairingCode, PullResponse, PushRequest,
-    PushResponse, ServerStatus,
+    PushResponse, RenameRequest, ServerStatus,
 };
 use clanky_agent::sync::Change;
 use clanky_agent::SqliteStore;
@@ -175,6 +175,17 @@ impl Client {
             .call()
             .map_err(fail)
             .and_then(read)
+    }
+
+    pub fn rename(&self, name: &str) -> Result<(), ClientError> {
+        let body = RenameRequest {
+            name: name.to_string(),
+        };
+        self.post("/devices/rename")
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::to_string(&body).unwrap_or_default())
+            .map(|_| ())
+            .map_err(fail)
     }
 
     pub fn revoke(&self, device: &str) -> Result<(), ClientError> {

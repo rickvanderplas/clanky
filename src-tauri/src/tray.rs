@@ -31,7 +31,7 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
         .get::<ChatService>()
 }
 
-/// Clanky's menu: shown by the tray icon and when you right-click Clanky.
+/// Clanky's tray menu. Right-clicking Clanky shows the same actions in-page.
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
@@ -54,7 +54,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 /// Handles a click in Clanky's menu, wherever it was shown.
-fn on_menu(app: &AppHandle, id: &str) {
+pub fn run(app: &AppHandle, id: &str) {
     static SAID: AtomicUsize = AtomicUsize::new(0);
     match id {
         "talk" => {
@@ -86,8 +86,8 @@ fn on_menu(app: &AppHandle, id: &str) {
 }
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
-    // One handler for the tray menu and the right-click menu on Clanky.
-    app.on_menu_event(|app, event| on_menu(app, event.id().as_ref()));
+    // One handler for the tray menu; the in-page menu reaches it through `menu_action`.
+    app.on_menu_event(|app, event| run(app, event.id().as_ref()));
     let mut tray = TrayIconBuilder::with_id("clanky")
         .tooltip("Clanky")
         .menu(&menu(app)?);

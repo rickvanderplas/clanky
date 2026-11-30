@@ -794,3 +794,163 @@ h1 {
     transition: none;
   }
 }
+
+/* --- Sync --- */
+
+.sync-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 520px;
+}
+
+.sync-form .group {
+  margin-bottom: 8px;
+}
+
+.sync-form .field {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.sync-form .controls {
+  margin-top: 6px;
+}
+
+.code-field {
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.form-error {
+  margin: 0;
+  font-size: 14px;
+  color: #f0b3a3;
+}
+
+.status-line {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.status-line > svg,
+.spin-dot {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.status-line > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spin-dot {
+  width: 12px;
+  height: 12px;
+  border: 2.4px solid var(--copper-light);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.link-btn {
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font:
+    500 14px "Schibsted Grotesk",
+    sans-serif;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--cream);
+}
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.confirm > span {
+  flex: 1 1 260px;
+}
+
+.btn.danger {
+  background: #b5432e;
+  color: #fff;
+}
+
+.btn.danger:hover {
+  background: #c44f38;
+}
+
+.note-copper {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: var(--copper-light);
+}
+
+.pair-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  margin-top: 14px;
+  padding: 18px 20px;
+  border: 1px solid rgba(214, 140, 96, 0.75);
+  border-radius: 10px;
+  background: rgba(198, 123, 75, 0.1);
+}
+
+.pair-code {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pair-value {
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--cream);
+}
+
+.pair-box p {
+  flex: 1 1 240px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.sync-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 18px;
+}
+
+.sync-foot p {
+  flex: 1 1 300px;
+  margin: 0;
+}

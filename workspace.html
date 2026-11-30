@@ -32,6 +32,7 @@
           <div class="group">
             <label class="group-title" for="project">Project</label>
             <select id="project" class="field"></select>
+            <div class="repo-row"></div>
             <div class="add-repo" hidden>
               <label class="hint" for="repo-path">Link a local git repository to start.</label>
               <input id="repo-path" class="field" placeholder="Path to a repository" spellcheck="false" autocomplete="off" />
@@ -49,6 +50,7 @@
           </div>
         </nav>
         <main>
+          <section class="manage" hidden></section>
           <div class="tabs" role="tablist" aria-label="Review"></div>
           <div class="review">
             <div class="review-head">

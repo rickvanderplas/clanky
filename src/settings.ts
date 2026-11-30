@@ -7,6 +7,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
 import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
+/** `claude --model` aliases; each picks the latest model of its kind. */
+const CLI_MODELS: [string, string][] = [["", "Default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
+
 type SectionId = "general" | "look" | "chat" | "connections" | "sync" | "usage" | "modules" | "about";
 
 const SECTIONS: { id: SectionId; label: string; subtitle: string }[] = [
@@ -550,6 +553,32 @@ async function boot() {
             ? "Runs your own claude command with its own sign-in. Clanky never sees your credentials."
             : "Install Claude Code and sign in to use your Claude plan.",
           cliControls,
+        ),
+        row(
+          "Model",
+          "The latest model of each kind. Default lets Claude Code choose.",
+          segmented<string>(
+            "Claude Code model",
+            CLI_MODELS,
+            CLI_MODELS.some(([m]) => m === cli.model) ? cli.model : "custom",
+            (claude_cli_model) => void connect(() => api.setConnections({ claude_cli_model })),
+          ),
+        ),
+        row(
+          "Full model id",
+          "Pins one exact model instead, such as claude-opus-5-5. Leave empty to use the choice above.",
+          textField("cli-model", CLI_MODELS.some(([m]) => m === cli.model) ? "" : cli.model, "claude-opus-5-5", (claude_cli_model) => void connect(() => api.setConnections({ claude_cli_model }))),
+          "cli-model",
+        ),
+        row(
+          "Effort",
+          "More effort thinks longer and uses more of your plan.",
+          segmented<ConnectionsView["claude_cli"]["effort"]>(
+            "Claude Code effort",
+            [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
+            cli.effort,
+            (claude_cli_effort) => void connect(() => api.setConnections({ claude_cli_effort })),
+          ),
         ),
       ),
       el("h2", { class: "group" }, "Claude API"),

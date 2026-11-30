@@ -90,6 +90,10 @@ input:focus-visible {
   color: var(--muted);
 }
 
+.title-page:empty {
+  display: none;
+}
+
 .title-space {
   flex-grow: 1;
   align-self: stretch;

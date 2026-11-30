@@ -7,7 +7,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
 import { toolsSection } from "./settings-tools";
 import { toolsApi, type ToolsView } from "./tools-api";
-import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type Profile, type ProviderChoice, type Status, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
+
+/** `claude --model` aliases; each picks the latest model of its kind. */
+const CLI_MODELS: [string, string][] = [["", "Default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
 
 type SectionId = "general" | "look" | "chat" | "connections" | "tools" | "usage" | "modules" | "about";
 
@@ -291,8 +294,31 @@ async function boot() {
     ];
   }
 
-  function chat(): HTMLElement[] {
+  let profile: Profile | null = null;
+  const saveProfile = async (change: Partial<Profile>) => {
+    profile = await api.setProfile(change);
+    void render();
+  };
+
+  function chat(p: Profile): HTMLElement[] {
     return [
+      el(
+        "div",
+        { class: "rows" },
+        row("Your name", "So Clanky knows who he is talking to.", textField("profile-name", p.name, "Your name", (name) => void saveProfile({ name })), "profile-name"),
+        row(
+          "Clanky calls you",
+          "A nickname or a title such as sir. Leave empty to use your name.",
+          textField("profile-address", p.address, p.name || "Your name", (address) => void saveProfile({ address })),
+          "profile-address",
+        ),
+        row(
+          "Form of address",
+          "Informal is je, du or tu. Formal is u, Sie or vous.",
+          segmented<Profile["formality"]>("Form of address", [["informal", "Informal"], ["formal", "Formal"]], p.formality, (formality) => void saveProfile({ formality })),
+        ),
+      ),
+      el("h2", { class: "group" }, "Bubble"),
       el(
         "div",
         { class: "rows" },
@@ -553,6 +579,32 @@ async function boot() {
             : "Install Claude Code and sign in to use your Claude plan.",
           cliControls,
         ),
+        row(
+          "Model",
+          "The latest model of each kind. Default lets Claude Code choose.",
+          segmented<string>(
+            "Claude Code model",
+            CLI_MODELS,
+            CLI_MODELS.some(([m]) => m === cli.model) ? cli.model : "custom",
+            (claude_cli_model) => void connect(() => api.setConnections({ claude_cli_model })),
+          ),
+        ),
+        row(
+          "Full model id",
+          "Pins one exact model instead, such as claude-opus-5-5. Leave empty to use the choice above.",
+          textField("cli-model", CLI_MODELS.some(([m]) => m === cli.model) ? "" : cli.model, "claude-opus-5-5", (claude_cli_model) => void connect(() => api.setConnections({ claude_cli_model }))),
+          "cli-model",
+        ),
+        row(
+          "Effort",
+          "More effort thinks longer and uses more of your plan.",
+          segmented<ConnectionsView["claude_cli"]["effort"]>(
+            "Claude Code effort",
+            [["", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
+            cli.effort,
+            (claude_cli_effort) => void connect(() => api.setConnections({ claude_cli_effort })),
+          ),
+        ),
       ),
       el("h2", { class: "group" }, "Claude API"),
       el(
@@ -645,7 +697,7 @@ async function boot() {
     const body =
       section === "general" ? general()
       : section === "look" ? look()
-      : section === "chat" ? chat()
+      : section === "chat" ? chat(profile ?? (profile = await api.profile()))
       : section === "connections" ? connections(conn ?? (conn = await api.connections()))
       : section === "tools" ? toolsSection({ el, row, toggle, segmented, textField, button }, tools ?? (tools = await toolsApi.view()), toolsError, (call) => void changeTools(call))
       : section === "usage" ? usage(usageReport ?? (usageReport = await api.usageReport(usageDays)))

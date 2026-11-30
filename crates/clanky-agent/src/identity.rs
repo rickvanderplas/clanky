@@ -40,6 +40,15 @@ pub enum Role {
     Guest,
 }
 
+/// Whether Clanky addresses someone informally (je, du, tu) or formally (u, Sie, vous).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Formality {
+    #[default]
+    Informal,
+    Formal,
+}
+
 /// How sure Clanky is about who is speaking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,11 +88,18 @@ impl Principal {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: UserId,
+    /// The user's name; empty when nobody has set it.
     pub display_name: String,
     pub role: Role,
     /// Never send this user's conversations to a cloud model.
     #[serde(default)]
     pub local_only: bool,
+    /// What Clanky calls this user: a nickname or a title such as "sir".
+    /// Empty uses the name.
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub formality: Formality,
 }
 
 /// Links an identity on a channel (a paired device, a chat account) to a user.
@@ -129,6 +145,13 @@ impl Directory {
             .unwrap()
             .users
             .insert(user.id.clone(), user);
+    }
+
+    /// Everyone in the household, by display name.
+    pub fn users(&self) -> Vec<User> {
+        let mut users: Vec<User> = self.inner.read().unwrap().users.values().cloned().collect();
+        users.sort_by_key(|u| u.display_name.to_lowercase());
+        users
     }
 
     pub fn user(&self, id: &UserId) -> Option<User> {
@@ -210,6 +233,8 @@ mod tests {
             display_name: id.to_uppercase(),
             role,
             local_only: false,
+            address: String::new(),
+            formality: Formality::Informal,
         }
     }
 

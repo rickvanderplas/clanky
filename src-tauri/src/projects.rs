@@ -163,6 +163,7 @@ fn meta(p: &Project) -> String {
         ("repo", "repository", "repositories"),
         ("folder", "folder", "folders"),
         ("file", "file", "files"),
+        ("web", "web page", "web pages"),
     ]
     .iter()
     .filter_map(|(k, one, many)| match count(k) {
@@ -200,6 +201,13 @@ fn source_view(s: &Source) -> SourceView {
         Source::Repo { path, .. } => ("Repository", path),
         Source::Folder { path } => ("Folder", path),
         Source::File { path } => ("File", path),
+        Source::Web { url } => {
+            return SourceView {
+                kind: "Web page",
+                name: url.clone(),
+                path: url.clone(),
+            }
+        }
     };
     SourceView {
         kind,
@@ -262,6 +270,7 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
         directory
             .user(u)
             .map(|u| u.display_name)
+            .filter(|n| !n.is_empty())
             .unwrap_or_else(|| u.to_string())
     };
     let mut members = vec![format!("{}, owner", name_of(&project.owner))];
@@ -345,6 +354,7 @@ pub fn project_update(
     state: State<AppState>,
     id: u64,
     name: Option<String>,
+    description: Option<String>,
     instructions: Option<String>,
     archived: Option<bool>,
 ) -> Result<(), String> {
@@ -355,13 +365,216 @@ pub fn project_update(
             ProjectId(id),
             ProjectUpdate {
                 name,
+                description,
                 instructions,
                 archived,
                 include_household: None,
             },
         )
+        .map_err(|e| e.to_string())?;
+    // An archived project is read-only: nothing keeps running in it.
+    if archived == Some(true) {
+        if let Ok(threads) = service::<ThreadManager>(&state) {
+            threads.stop_project(ProjectId(id));
+        }
+    }
+    Ok(())
+}
+
+/// A source from the settings form. `kind` is "repo", "folder", "file", "web", or
+/// "local": a folder on this device, linked as a repository when it is a git checkout.
+fn parse_source(kind: &str, text: &str) -> Result<Source, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("Type a location first.".into());
+    }
+    if kind == "web" {
+        let lower = text.to_ascii_lowercase();
+        if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+            return Err("A web address starts with https://".into());
+        }
+        return Ok(Source::Web { url: text.into() });
+    }
+    let path = expand_home(text);
+    Ok(match kind {
+        "local" if path.join(".git").exists() => Source::Repo { path, remote: None },
+        "local" | "folder" => Source::Folder { path },
+        "repo" => Source::Repo { path, remote: None },
+        "file" => Source::File { path },
+        other => return Err(format!("unknown source kind \"{other}\"")),
+    })
+}
+
+/// `~/code/app` to a full path.
+pub(crate) fn expand_home(text: &str) -> PathBuf {
+    match text
+        .strip_prefix("~/")
+        .or(if text == "~" { Some("") } else { None })
+    {
+        Some(rest) => std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|home| PathBuf::from(home).join(rest))
+            .unwrap_or_else(|| PathBuf::from(text)),
+        None => PathBuf::from(text),
+    }
+}
+
+#[derive(Serialize)]
+pub struct MemberView {
+    id: String,
+    name: String,
+    /// "owner", "editor" or "viewer".
+    role: &'static str,
+    you: bool,
+}
+
+#[derive(Serialize)]
+pub struct DeletePreview {
+    memories: usize,
+    artifacts: usize,
+    versions: u32,
+    threads: usize,
+    running: usize,
+}
+
+#[derive(Serialize)]
+pub struct ProjectSettings {
+    id: u64,
+    name: String,
+    description: String,
+    instructions: String,
+    archived: bool,
+    can_write: bool,
+    can_manage: bool,
+    sources: Vec<SourceView>,
+    members: Vec<MemberView>,
+    /// People who could be added: everyone in the household not in the project yet.
+    candidates: Vec<MemberView>,
+    delete: DeletePreview,
+}
+
+fn role_name(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Owner => "owner",
+        ProjectRole::Editor => "editor",
+        ProjectRole::Viewer => "viewer",
+    }
+}
+
+#[tauri::command]
+pub fn project_settings(state: State<AppState>, id: u64) -> Result<ProjectSettings, String> {
+    let who = me(&state)?;
+    let id = ProjectId(id);
+    let project = service::<ProjectService>(&state)?
+        .get(&who, id)
+        .map_err(|e| e.to_string())?;
+    let role = project.role_of(&who);
+    let directory = service::<Directory>(&state)?;
+    let view = |user: &clanky_agent::UserId, role: ProjectRole| MemberView {
+        id: user.to_string(),
+        name: directory
+            .user(user)
+            .map(|u| u.display_name)
+            .unwrap_or_else(|| user.to_string()),
+        role: role_name(role),
+        you: user == &who.user,
+    };
+    let mut members = vec![view(&project.owner, ProjectRole::Owner)];
+    members.extend(project.members.iter().map(|m| view(&m.user, m.role)));
+    let candidates = directory
+        .users()
+        .into_iter()
+        .filter(|u| u.role != clanky_agent::Role::Guest)
+        .filter(|u| !members.iter().any(|m| m.id == u.id.to_string()))
+        .map(|u| view(&u.id, ProjectRole::Viewer))
+        .collect();
+    let memories = service::<Arc<dyn MemoryStore>>(&state)?
+        .list(&UserScope::in_project(&who, &project), Scope::Project(id))
+        .len();
+    let artifacts = service::<ArtifactService>(&state)?.list(&who, Some(id));
+    let threads = service::<ThreadManager>(&state)?;
+    Ok(ProjectSettings {
+        id: id.0,
+        name: project.name.clone(),
+        description: project.description.clone(),
+        instructions: project.instructions.clone(),
+        archived: project.archived,
+        can_write: role.is_some_and(ProjectRole::can_write),
+        can_manage: role.is_some_and(ProjectRole::can_manage),
+        sources: project.sources.iter().map(source_view).collect(),
+        members,
+        candidates,
+        delete: DeletePreview {
+            memories,
+            artifacts: artifacts.len(),
+            versions: artifacts.iter().map(|a| a.versions).sum(),
+            threads: threads.list(&who, id).len(),
+            running: threads.running(id),
+        },
+    })
+}
+
+/// Puts a source at `index`: in place of the one there (`replace`), or before it, which
+/// is how a removal is undone.
+#[tauri::command]
+pub fn project_put_source(
+    state: State<AppState>,
+    id: u64,
+    index: usize,
+    kind: String,
+    path: String,
+    replace: bool,
+) -> Result<(), String> {
+    let who = me(&state)?;
+    let source = parse_source(&kind, &path)?;
+    service::<ProjectService>(&state)?
+        .put_source(&who, ProjectId(id), index, source, replace)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// `role` is "editor" or "viewer"; none removes the member.
+#[tauri::command]
+pub fn project_set_member(
+    state: State<AppState>,
+    id: u64,
+    user: String,
+    role: Option<String>,
+) -> Result<(), String> {
+    let who = me(&state)?;
+    let role = match role.as_deref() {
+        None => None,
+        Some("editor") => Some(ProjectRole::Editor),
+        Some("viewer") => Some(ProjectRole::Viewer),
+        Some(other) => return Err(format!("unknown role \"{other}\"")),
+    };
+    service::<ProjectService>(&state)?
+        .set_member(&who, ProjectId(id), &clanky_agent::UserId::new(&user), role)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Deletes a project with its memory, artifacts, threads and chat. Linked repositories
+/// and folders stay where they are. Only the project's owner may do this.
+pub fn delete_project(
+    state: &State<AppState>,
+    who: &Principal,
+    id: ProjectId,
+) -> Result<(), String> {
+    service::<ProjectService>(state)?
+        .delete(who, id)
+        .map_err(|e| e.to_string())?;
+    if let Ok(threads) = service::<ThreadManager>(state) {
+        threads.stop_project(id);
+        threads.remove_project(id);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn project_delete(state: State<AppState>, id: u64) -> Result<(), String> {
+    let who = me(&state)?;
+    delete_project(&state, &who, ProjectId(id))
 }
 
 /// `kind` is "repo", "folder" or "file".
@@ -373,16 +586,7 @@ pub fn project_add_source(
     path: String,
 ) -> Result<(), String> {
     let who = me(&state)?;
-    let path = PathBuf::from(path.trim());
-    if path.as_os_str().is_empty() {
-        return Err("choose a path".into());
-    }
-    let source = match kind.as_str() {
-        "repo" => Source::Repo { path, remote: None },
-        "folder" => Source::Folder { path },
-        "file" => Source::File { path },
-        other => return Err(format!("unknown source kind \"{other}\"")),
-    };
+    let source = parse_source(&kind, &path)?;
     service::<ProjectService>(&state)?
         .add_source(&who, ProjectId(id), source)
         .map(|_| ())

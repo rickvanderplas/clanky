@@ -87,7 +87,8 @@ src-tauri/            Tauri app: builds the kernel, commands and events (bridge.
 src/                  web frontend: draws the avatar, dev controls
 assets/sprites/       sprite sets with manifest.json
 tools/sprites/        scripts that build the sprites and the README image
-docs/                 module guide, sprite manifest, overlay plan
+docs/                 module guide, sprite manifest, overlay plan, server guide
+deploy/               Docker Compose and systemd files for clanky-server
 ```
 
 ## Adding a module
@@ -99,6 +100,7 @@ Write a Rust type that implements `Module`, register it in `build_kernel` and, i
 - [Modules](docs/MODULES.md): how features plug into the kernel
 - [Sprite manifest](docs/SPRITES-MANIFEST.md): animation format the app loads
 - [Brand](docs/BRAND.md): colors, type and tone for anything Clanky shows
+- [Running the server](docs/SERVER.md): the sync hub behind a Cloudflare Tunnel, with Docker or systemd
 - [Status overlay](docs/overlay/PLAN.md): plan, principles and statuses for the desktop overlay
 
 ## License

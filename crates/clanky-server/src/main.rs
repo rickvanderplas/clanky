@@ -7,13 +7,20 @@
 //! ```
 //!
 //! It serves plain HTTP. Keep it on this machine or a private network (home LAN,
-//! Tailscale), or put it behind an HTTPS proxy; devices refuse plain HTTP elsewhere.
+//! Tailscale), or put it behind an HTTPS proxy such as a Cloudflare Tunnel; devices
+//! refuse plain HTTP elsewhere. See `docs/SERVER.md`.
+//!
+//! Failed pairing attempts and unknown device tokens are rate limited, so knowing
+//! the address is not enough to guess your way in.
+
+mod limit;
 
 use clanky_agent::{Assurance, Principal, Role, SqliteStore, UserId};
 use clanky_sync::hub::{Device, Hub, HubError};
 use clanky_sync::protocol::{
     ErrorBody, PairRequest, PushRequest, PushResponse, RenameRequest, ServerStatus,
 };
+use limit::Limiter;
 use serde_json::json;
 use std::io::Read;
 use std::path::PathBuf;
@@ -25,6 +32,18 @@ use tiny_http::{Header, Method, Request, Response, Server};
 const MAX_WAIT: Duration = Duration::from_secs(25);
 /// Largest request body: a push batch with artifacts in it.
 const MAX_BODY: u64 = 64 * 1024 * 1024;
+/// Wrong pairing codes allowed per window, for everyone together: pairing is rare,
+/// and a shared limit can't be dodged by changing address.
+const PAIR_FAILURES: usize = 20;
+const PAIR_WINDOW: Duration = Duration::from_secs(10 * 60);
+/// Unknown device tokens allowed per window, per client address.
+const TOKEN_FAILURES: usize = 30;
+const TOKEN_WINDOW: Duration = Duration::from_secs(60);
+
+struct Limits {
+    pair: Limiter,
+    token: Limiter,
+}
 
 struct Options {
     data: PathBuf,
@@ -95,9 +114,14 @@ fn run(o: Options) -> Result<(), Box<dyn std::error::Error>> {
     }
     let server = Server::http(&o.listen).map_err(|e| e.to_string())?;
     println!("{} listening on http://{}", o.name, o.listen);
+    let limits = Arc::new(Limits {
+        pair: Limiter::new(PAIR_FAILURES, PAIR_WINDOW),
+        token: Limiter::new(TOKEN_FAILURES, TOKEN_WINDOW),
+    });
     for request in server.incoming_requests() {
         let hub = hub.clone();
-        std::thread::spawn(move || handle(&hub, request));
+        let limits = limits.clone();
+        std::thread::spawn(move || handle(&hub, &limits, request));
     }
     Ok(())
 }
@@ -149,6 +173,22 @@ fn device(hub: &Hub, request: &Request) -> Result<Device, HubError> {
     hub.authenticate(token.trim())
 }
 
+/// Who is asking, for rate limits. Behind a Cloudflare Tunnel every request comes
+/// from `cloudflared`, so the visitor's address is taken from `CF-Connecting-IP`.
+fn client(request: &Request) -> String {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("CF-Connecting-IP"))
+        .map(|h| h.value.as_str().trim().to_string())
+        .or_else(|| request.remote_addr().map(|a| a.ip().to_string()))
+        .unwrap_or_default()
+}
+
+fn too_many() -> Response<std::io::Cursor<Vec<u8>>> {
+    error(429, "too many failed attempts, try again later")
+}
+
 fn query(url: &str, key: &str) -> Option<String> {
     let (_, q) = url.split_once('?')?;
     q.split('&')
@@ -157,19 +197,33 @@ fn query(url: &str, key: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
-fn handle(hub: &Hub, mut request: Request) {
+fn handle(hub: &Hub, limits: &Limits, mut request: Request) {
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or_default().to_string();
+    let who = client(&request);
     let response = match (request.method().clone(), path.as_str()) {
+        (Method::Post, "/pair") if limits.pair.blocked("pair") => too_many(),
         (Method::Post, "/pair") => match body::<PairRequest>(&mut request) {
             Ok(p) => hub
                 .pair(&p.code, &p.device_name)
                 .map(|r| json_response(200, &r))
-                .unwrap_or_else(hub_error),
+                .unwrap_or_else(|e| {
+                    if matches!(e, HubError::BadCode) {
+                        limits.pair.fail("pair");
+                        eprintln!("refused a pairing code from {who}");
+                    }
+                    hub_error(e)
+                }),
             Err(e) => error(400, &e),
         },
+        _ if limits.token.blocked(&who) => too_many(),
         (method, _) => match device(hub, &request) {
-            Err(e) => hub_error(e),
+            Err(e) => {
+                if matches!(e, HubError::Unauthorized) {
+                    limits.token.fail(&who);
+                }
+                hub_error(e)
+            }
             Ok(me) => match (method, path.as_str()) {
                 (Method::Get, "/status") => json_response(
                     200,

@@ -1,0 +1,37 @@
+# clanky-server as a systemd service, without Docker. See docs/SERVER.md.
+#
+#   sudo useradd --system --no-create-home --shell /usr/sbin/nologin clanky
+#   sudo cp clanky-server.service /etc/systemd/system/
+#   sudo systemctl enable --now clanky-server
+
+[Unit]
+Description=Clanky server (sync hub)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/clanky-server --data /var/lib/clanky-server --listen 127.0.0.1:7457
+User=clanky
+Group=clanky
+StateDirectory=clanky-server
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the server only needs its data folder and the network.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -21,6 +21,8 @@ use std::sync::Mutex;
 pub struct ModelRequest {
     pub system: String,
     pub messages: Vec<Message>,
+    /// The tools this speaker may use. A provider that runs its own agent loop, such as
+    /// Claude Code, cannot call them and maps them to its own equivalents instead.
     pub tools: Vec<ToolSpec>,
     pub max_tokens: u32,
 }
@@ -50,10 +52,6 @@ impl std::error::Error for ProviderError {}
 pub trait ModelProvider: Send + Sync {
     /// Stable id, e.g. "anthropic" or "openai-compatible".
     fn id(&self) -> &str;
-    /// Whether the provider can call Clanky's tools. If not, the agent offers none.
-    fn supports_tools(&self) -> bool {
-        true
-    }
     /// The plan limits this provider last reported, e.g. Claude Code's 5-hour and weekly
     /// windows. Read after every call, also a failed one.
     fn plan_limits(&self) -> Option<PlanLimits> {

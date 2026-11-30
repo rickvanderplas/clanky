@@ -7,6 +7,7 @@ import "./fonts";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
+import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
 import {
   api,
@@ -291,6 +292,7 @@ async function boot() {
           );
           if (current?.id === p.id) b.setAttribute("aria-current", "page");
           b.addEventListener("click", () => void open(p.id));
+          contextMenu(b, () => projectMenu(p));
           return b;
         });
     const list = el("div", { class: "nav-group" }, ...items());
@@ -351,9 +353,60 @@ async function boot() {
             const b = el("button", { type: "button", class: "item" }, el("span", { class: "item-meta" }, p.name));
             if (current?.id === p.id) b.setAttribute("aria-current", "page");
             b.addEventListener("click", () => void open(p.id));
+            contextMenu(b, () => projectMenu(p));
             return b;
           }),
         ),
+    ];
+  }
+
+  // --- Right-click menus ---
+
+  function projectMenu(p: ProjectSummary): MenuEntry[] {
+    return [
+      { label: "Open", key: "Enter", run: () => open(p.id) },
+      { label: "Open threads", run: () => open(p.id, { kind: "chat" }) },
+      "-",
+      { label: "Copy name", run: () => copyText(p.name) },
+      "-",
+      {
+        label: p.archived ? "Restore" : "Archive",
+        run: async () => {
+          await api.updateProject(p.id, { archived: !p.archived }).catch((e) => (error = String(e)));
+          await loadProjects();
+          await open(p.id);
+        },
+      },
+    ];
+  }
+
+  function threadMenu(p: ProjectView, t: { id: number; title: string; state: ThreadState }): MenuEntry[] {
+    const running = ["working", "queued", "review_ready"].includes(t.state);
+    return [
+      { label: "Open", key: "Enter", run: () => go({ kind: "thread", id: t.id }) },
+      { label: "Open project chat", run: () => go({ kind: "chat" }) },
+      { label: "Copy title", run: () => copyText(t.title) },
+      ...(p.can_write
+        ? [
+            "-" as const,
+            {
+              label: "Stop",
+              disabled: !running,
+              run: async () => {
+                await api.stopThread(t.id).catch((e) => (error = String(e)));
+                await refresh();
+              },
+            },
+          ]
+        : []),
+    ];
+  }
+
+  function artifactMenu(a: { id: number; title: string }): MenuEntry[] {
+    return [
+      { label: "Open", key: "Enter", run: () => go({ kind: "artifact", id: a.id }) },
+      { label: "View source", run: () => go({ kind: "artifact", id: a.id, source: true }) },
+      { label: "Copy title", run: () => copyText(a.title) },
     ];
   }
 
@@ -394,6 +447,7 @@ async function boot() {
             );
             if (view.kind === "thread" && view.id === t.id) b.setAttribute("aria-current", "page");
             b.addEventListener("click", () => void go({ kind: "thread", id: t.id }));
+            contextMenu(b, () => threadMenu(p, t));
             return b;
           }),
         ),
@@ -411,6 +465,13 @@ async function boot() {
       );
       if (n === a.version) b.setAttribute("aria-current", "page");
       b.addEventListener("click", () => void go({ kind: "artifact", id: a.id, version: n }));
+      contextMenu(b, () => [
+        { label: "Open", key: "Enter", run: () => go({ kind: "artifact", id: a.id, version: n }) },
+        { label: "View source", run: () => go({ kind: "artifact", id: a.id, version: n, source: true }) },
+        ...(a.can_write && n < a.versions
+          ? ["-" as const, { label: `Restore as version ${a.versions + 1}`, run: () => restoreVersion(a.id, n) }]
+          : []),
+      ]);
       versions.push(b);
     }
     return [
@@ -428,6 +489,7 @@ async function boot() {
           );
           if (x.id === a.id) b.setAttribute("aria-current", "page");
           b.addEventListener("click", () => void go({ kind: "artifact", id: x.id }));
+          contextMenu(b, () => artifactMenu(x));
           return b;
         }),
       ),
@@ -508,6 +570,11 @@ async function boot() {
           const body = el("div", { class: "memory-text" }, text, meta);
           const actions = el("div", { class: "actions" });
           const row = el("div", { class: "memory-row" }, body, actions);
+          contextMenu(row, () => [
+            ...(p.can_write ? [{ label: "Edit", key: "Enter", run: editing }] : []),
+            { label: "Copy", key: shortcut("Ctrl+C"), run: () => copyText(m.text) },
+            ...(p.can_write ? ["-" as const, { label: "Delete", danger: true, run: () => remove(m.id) }] : []),
+          ]);
           const viewing = () => {
             body.replaceChildren(text, meta);
             actions.replaceChildren(
@@ -591,8 +658,12 @@ async function boot() {
   }
 
   function sourcesSection(p: ProjectView): HTMLElement {
-    const rows = p.sources.map((s, i) =>
-      el(
+    const removeSource = async (i: number) => {
+      await api.removeSource(p.id, i).catch((e) => (error = String(e)));
+      await open(p.id);
+    };
+    const rows = p.sources.map((s, i) => {
+      const row = el(
         "div",
         { class: "source-row" },
         el(
@@ -603,18 +674,17 @@ async function boot() {
         ),
         p.can_write &&
           Object.assign(
-            button(
-              "Remove",
-              async () => {
-                await api.removeSource(p.id, i).catch((e) => (error = String(e)));
-                await open(p.id);
-              },
-              "link-btn",
-            ),
+            button("Remove", () => void removeSource(i), "link-btn"),
             { ariaLabel: `Remove ${s.name}` },
           ),
-      ),
-    );
+      );
+      contextMenu(row, () => [
+        { label: "Copy path", run: () => copyText(s.path) },
+        { label: "Copy name", run: () => copyText(s.name) },
+        ...(p.can_write ? ["-" as const, { label: "Remove from project", danger: true, run: () => removeSource(i) }] : []),
+      ]);
+      return row;
+    });
     const add = el("div", { class: "stack" });
     const addButton = button(
       "Add a source",
@@ -686,6 +756,7 @@ async function boot() {
           el("span", { class: "item-meta" }, `${STATE_LABEL[t.state]}, ${ago(t.updated)}`),
         );
         b.addEventListener("click", () => void go({ kind: "thread", id: t.id }));
+        contextMenu(b, () => threadMenu(p, t));
         return b;
       }),
     );
@@ -706,6 +777,7 @@ async function boot() {
           el("span", { class: "item-meta" }, `${a.kind}, v${a.versions}`),
         );
         b.addEventListener("click", () => void go({ kind: "artifact", id: a.id }));
+        contextMenu(b, () => artifactMenu(a));
         return b;
       }),
     );
@@ -752,6 +824,27 @@ async function boot() {
   }
 
   function chatLine(line: ProjectChatLine, p: ProjectView): HTMLElement {
+    const node = chatLineNode(line, p);
+    const copy: MenuEntry = { label: "Copy", key: shortcut("Ctrl+C"), run: () => copyText(selectionIn(node) || line.text) };
+    const thread = line.thread !== null ? p.threads.find((t) => t.id === line.thread) : undefined;
+    contextMenu(node, () =>
+      line.author === "you"
+        ? [{ label: "Edit and resend", disabled: !p.can_write, run: () => draft(line.text) }, copy]
+        : line.author === "clanky"
+          ? [{ label: "Reply", disabled: !p.can_write, run: () => draft("") }, copy]
+          : [...(thread ? [{ label: "Open thread", key: "Enter", run: () => go({ kind: "thread", id: thread.id }) }] : []), copy],
+    );
+    return node;
+  }
+
+  /** Puts text in the composer (empty keeps what is there) and moves the cursor to it. */
+  function draft(text: string) {
+    if (text) composer.value = text;
+    composer.focus();
+    composer.setSelectionRange(composer.value.length, composer.value.length);
+  }
+
+  function chatLineNode(line: ProjectChatLine, p: ProjectView): HTMLElement {
     if (line.author === "you") return el("div", { class: "from-you" }, line.text);
     if (line.author === "clanky") return renderMarkdown(line.text);
     const thread = p.threads.find((t) => t.id === line.thread);
@@ -898,6 +991,16 @@ async function boot() {
 
   // --- Artifact viewer ---
 
+  async function restoreVersion(id: number, version: number) {
+    try {
+      await api.restoreArtifact(id, version);
+      current = await api.project(current!.id);
+    } catch (e) {
+      error = String(e);
+    }
+    await go({ kind: "artifact", id });
+  }
+
   async function artifactPage(a: ArtifactView, source: boolean): Promise<HTMLElement> {
     const seg = (label: string, on: boolean, pick: () => void) => {
       const b = button(label, pick, "seg");
@@ -942,15 +1045,7 @@ async function boot() {
         "div",
         { class: "banner copper msg-in", role: "status" },
         el("span", {}, `You're looking at version ${a.version}. Restoring it adds a new version; nothing is overwritten.`),
-        button(`Restore as version ${a.versions + 1}`, async () => {
-          try {
-            await api.restoreArtifact(a.id, a.version);
-            current = await api.project(current!.id);
-          } catch (e) {
-            error = String(e);
-          }
-          await go({ kind: "artifact", id: a.id });
-        }),
+        button(`Restore as version ${a.versions + 1}`, () => void restoreVersion(a.id, a.version)),
       );
 
     let net: Child = null;

@@ -90,6 +90,19 @@ Scale (px): 13 small, 14 small body and buttons, 15 body and labels, 16 Clanky's
 - The input sits in a sunken well with a copper **Send** button. Enter sends, Esc closes.
 - Two small slotted screw heads sit on the left edge of the bubble. That is the whole steampunk detail; don't add more.
 
+## Context menus
+
+Every surface has its own right-click menu, drawn by Clanky instead of the system or the webview (`src/contextmenu.ts`). Design board: "Context menus on every surface".
+
+- Surface: glass `rgba(46,40,37,.78)`, blur 22px, 1px copper rim, radius 10, padding 6. Solid `#2E2826` with reduced transparency.
+- Items 32px high, radius 6, Schibsted 14/500. Shortcuts right-aligned in `#A89888`. Mouse and keyboard share one highlight (`#463A33`).
+- Danger items in `#F0B3A3`, always last after a separator. Disabled items in `#7D6D61` stay in place.
+- At most 4 groups and 12 items, one submenu level (opens after 150 ms or with the Right key). Checkmarks only for toggles, no icons.
+- Opens in 120 ms, scale .96 to 1 from the pointer (fade only with reduced motion), closes instantly, flips at the edges.
+- Shift+F10 or the Menu key opens it at the focused element; arrows, Home, End, type-to-jump, Enter and Esc work; focus returns to the target.
+- The top item is what a click or Enter would do. Every action is also reachable without the menu.
+- Text fields keep Undo, Cut, Copy, Paste and Select all in this style, with Clanky's items below a separator.
+
 ## Motion
 
 | Moment | Spec |

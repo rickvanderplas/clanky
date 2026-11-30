@@ -320,8 +320,10 @@ export const api = {
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
-  /** Shows Clanky's menu (same as the tray menu) at the cursor. */
-  overlayMenu: () => invoke<void>("overlay_menu"),
+  /** Runs an item of Clanky's tray menu: "talk", "projects", "workspace", "settings", "quit". */
+  menuAction: (id: string) => invoke<void>("menu_action", { id }),
+  clipboardRead: () => invoke<string>("clipboard_read"),
+  clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
   /** The parts of the overlay that take clicks, in px from the window's top-left. */
   overlayHitRegions: (regions: { x: number; y: number; width: number; height: number }[]) =>
     invoke<void>("overlay_hit_regions", { regions }),

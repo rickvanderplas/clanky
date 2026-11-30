@@ -148,7 +148,14 @@ export interface ConnectionsView {
   active: Exclude<ProviderChoice, "auto"> | null;
   /** Why no provider is in use. */
   problem: string | null;
-  claude_cli: { installed: boolean; logged_in: boolean | null };
+  claude_cli: {
+    installed: boolean;
+    logged_in: boolean | null;
+    /** `--model`: an alias such as "opus" or a full model id; empty uses the CLI default. */
+    model: string;
+    /** `--effort`; empty uses the CLI default. */
+    effort: "" | "low" | "medium" | "high" | "xhigh" | "max";
+  };
   anthropic: { key_saved: boolean; key_from_env: boolean; model: string };
   local: { base_url: string; model: string };
 }
@@ -158,6 +165,8 @@ export interface ConnectionsUpdate {
   anthropic_model?: string;
   local_base_url?: string;
   local_model?: string;
+  claude_cli_model?: string;
+  claude_cli_effort?: ConnectionsView["claude_cli"]["effort"];
 }
 
 // --- coding workspace (crates/clanky-code) ---
@@ -246,7 +255,7 @@ export interface TaskInfo {
 }
 
 export interface CodeOverview {
-  projects: { id: string; name: string; repo: string | null }[];
+  projects: { id: string; name: string; repo: string | null; remote: string | null; can_manage: boolean }[];
   tasks: TaskInfo[];
   agents: { id: string; name: string; available: boolean }[];
 }
@@ -311,8 +320,16 @@ export const api = {
   projects: () => invoke<ProjectSummary[]>("projects_list"),
   createProject: (name: string) => invoke<number>("project_create", { name }),
   project: (id: number) => invoke<ProjectView>("project_view", { id }),
-  updateProject: (id: number, change: { name?: string; instructions?: string; archived?: boolean }) =>
+  projectSettings: (id: number) => invoke<ProjectSettings>("project_settings", { id }),
+  /** Puts a source at `index`, replacing the one there or (undo) before it. */
+  putSource: (id: number, index: number, kind: SourceKind, path: string, replace: boolean) =>
+    invoke<void>("project_put_source", { id, index, kind, path, replace }),
+  /** `role` null removes the member. */
+  setMember: (id: number, user: string, role: "editor" | "viewer" | null) => invoke<void>("project_set_member", { id, user, role }),
+  updateProject: (id: number, change: { name?: string; description?: string; instructions?: string; archived?: boolean }) =>
     invoke<void>("project_update", { id, ...change }),
+  /** Deletes a project with its memory, artifacts, threads and chat. */
+  deleteProject: (id: number) => invoke<void>("project_delete", { id }),
   addSource: (id: number, kind: "repo" | "folder" | "file", path: string) =>
     invoke<void>("project_add_source", { id, kind, path }),
   removeSource: (id: number, index: number) => invoke<void>("project_remove_source", { id, index }),
@@ -333,6 +350,14 @@ export const api = {
   codeEvents: (task: number) => invoke<TaskEvent[]>("code_events", { task }),
   codeDiff: (task: number) => invoke<string>("code_diff", { task }),
   codeAddRepo: (path: string) => invoke<string>("code_add_repo", { path }),
+  /** Links another repository to a project; an empty path unlinks it. */
+  codeSetRepo: (project: string, path: string) => invoke<void>("code_set_repo", { project, path }),
+  codeRenameProject: (project: string, name: string) => invoke<void>("code_rename_project", { project, name }),
+  /** Deletes a project, cancelling its coding tasks; repositories on disk stay. */
+  codeDeleteProject: (project: string) => invoke<void>("code_delete_project", { project }),
+  codeOpenFolder: (project: string) => invoke<void>("code_open_folder", { project }),
+  /** Runs git fetch; resolves to a short line on what happened. */
+  codeFetch: (project: string) => invoke<string>("code_fetch", { project }),
   codeStart: (project: string, goal: string, agent: string | null) =>
     invoke<number>("code_start", { project, goal, agent }),
   /** With `agent` set to another agent than the task's, that agent takes over. */
@@ -376,6 +401,29 @@ export interface ProjectView {
   limit: number;
 }
 
+export type SourceKind = "local" | "repo" | "folder" | "file" | "web";
+
+export interface MemberView {
+  id: string;
+  name: string;
+  role: "owner" | "editor" | "viewer";
+  you: boolean;
+}
+
+export interface ProjectSettings {
+  id: number;
+  name: string;
+  description: string;
+  instructions: string;
+  archived: boolean;
+  can_write: boolean;
+  can_manage: boolean;
+  sources: { kind: string; name: string; path: string }[];
+  members: MemberView[];
+  candidates: MemberView[];
+  delete: { memories: number; artifacts: number; versions: number; threads: number; running: number };
+}
+
 export interface DecisionView {
   id: number;
   thread: number;
@@ -414,4 +462,9 @@ export interface ProjectChatLine {
   author: "you" | "clanky" | "update";
   text: string;
   thread: number | null;
+}
+
+/** True for a name that only repeats "Clanky", which the title bar already shows. */
+export function isAppName(name: string): boolean {
+  return name.trim().toLowerCase() === "clanky";
 }

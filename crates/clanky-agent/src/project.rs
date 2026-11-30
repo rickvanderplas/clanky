@@ -59,6 +59,10 @@ pub enum Source {
     File {
         path: PathBuf,
     },
+    /// A web page, fetched on demand.
+    Web {
+        url: String,
+    },
 }
 
 impl Source {
@@ -68,6 +72,7 @@ impl Source {
             Self::Repo { path, .. } => ("repo", path),
             Self::Folder { path } => ("folder", path),
             Self::File { path } => ("file", path),
+            Self::Web { url } => return format!("web {url}"),
         };
         let name = path
             .file_name()
@@ -87,6 +92,9 @@ pub struct Member {
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
+    /// One line on what the project is for.
+    #[serde(default)]
+    pub description: String,
     pub owner: UserId,
     /// Standing rules written by the owner, passed to the model verbatim.
     pub instructions: String,
@@ -137,7 +145,7 @@ impl ProjectContext {
                 Source::Repo { path, .. } | Source::Folder { path } => {
                     extra_dirs.push(path.clone())
                 }
-                Source::File { .. } => {}
+                Source::File { .. } | Source::Web { .. } => {}
             }
         }
         Self {
@@ -173,6 +181,7 @@ impl std::error::Error for ProjectError {}
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectUpdate {
     pub name: Option<String>,
+    pub description: Option<String>,
     pub instructions: Option<String>,
     pub include_household: Option<bool>,
     pub archived: Option<bool>,
@@ -262,6 +271,7 @@ impl ProjectService {
         Ok(self.store.insert(Project {
             id: ProjectId(0),
             name,
+            description: String::new(),
             owner: who.user.clone(),
             instructions: String::new(),
             sources: Vec::new(),
@@ -295,6 +305,7 @@ impl ProjectService {
         change: ProjectUpdate,
     ) -> Result<Project, ProjectError> {
         let owner_fields = change.name.is_some()
+            || change.description.is_some()
             || change.include_household.is_some()
             || change.archived.is_some();
         let (mut project, _) = self.with_role(who, id, |r| {
@@ -306,6 +317,9 @@ impl ProjectService {
         })?;
         if let Some(name) = change.name {
             project.name = valid_name(&name)?;
+        }
+        if let Some(text) = change.description {
+            project.description = text.trim().to_string();
         }
         if let Some(text) = change.instructions {
             project.instructions = text.trim().to_string();
@@ -345,6 +359,31 @@ impl ProjectService {
             return Err(ProjectError::Invalid("no such source".into()));
         }
         project.sources.remove(index);
+        self.store.put(project.clone());
+        Ok(project)
+    }
+
+    /// Puts a source at `index`, in place of the one there (`replace`) or before it.
+    /// Undoing a removal puts it back where it was.
+    pub fn put_source(
+        &self,
+        who: &Principal,
+        id: ProjectId,
+        index: usize,
+        source: Source,
+        replace: bool,
+    ) -> Result<Project, ProjectError> {
+        let (mut project, _) = self.with_role(who, id, ProjectRole::can_manage)?;
+        if replace {
+            let slot = project
+                .sources
+                .get_mut(index)
+                .ok_or_else(|| ProjectError::Invalid("no such source".into()))?;
+            *slot = source;
+        } else if !project.sources.contains(&source) {
+            let index = index.min(project.sources.len());
+            project.sources.insert(index, source);
+        }
         self.store.put(project.clone());
         Ok(project)
     }

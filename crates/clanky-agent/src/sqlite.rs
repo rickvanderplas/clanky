@@ -122,6 +122,100 @@ CREATE TABLE IF NOT EXISTS stamps (
 );
 ";
 
+/// Largest integer a JavaScript number holds exactly.
+const MAX_SAFE_ID: u64 = (1 << 53) - 1;
+
+/// Integer columns that hold ids.
+const ID_COLUMNS: &[(&str, &str)] = &[
+    ("memories", "id"),
+    ("memories", "project_id"),
+    ("projects", "id"),
+    ("artifacts", "id"),
+    ("artifacts", "project_id"),
+    ("artifact_versions", "artifact_id"),
+    ("threads", "id"),
+    ("threads", "project_id"),
+    ("thread_messages", "id"),
+    ("thread_messages", "thread_id"),
+    ("decisions", "id"),
+    ("decisions", "thread_id"),
+    ("chat_lines", "id"),
+    ("chat_lines", "project_id"),
+    ("changes", "record"),
+    ("stamps", "record"),
+];
+
+/// JSON columns, keyed by a row's rowid.
+const JSON_COLUMNS: &[(&str, &str)] = &[
+    ("projects", "data"),
+    ("artifacts", "data"),
+    ("threads", "data"),
+    ("thread_messages", "data"),
+    ("decisions", "data"),
+    ("chat_lines", "data"),
+    ("changes", "payload"),
+];
+
+/// Builds from before ids were capped at 53 bits made 63-bit ids, which a JavaScript
+/// number can't hold: the desktop windows then asked for an id that doesn't exist.
+/// Shifts every such id right by 11 bits, the same way `sync::new_id` caps them, so
+/// each one maps to the same new id in every table and in every JSON payload. Runs
+/// once per database.
+fn shrink_ids(db: &Connection) -> Result<(), StoreError> {
+    let done: Option<String> = db
+        .query_row("SELECT value FROM meta WHERE key = 'ids_53'", [], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let tx = db.unchecked_transaction()?;
+    for (table, column) in ID_COLUMNS {
+        tx.execute(
+            &format!("UPDATE {table} SET {column} = {column} >> 11 WHERE {column} > ?1"),
+            params![MAX_SAFE_ID as i64],
+        )?;
+    }
+    for (table, column) in JSON_COLUMNS {
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = tx.prepare(&format!("SELECT rowid, {column} FROM {table}"))?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.filter_map(Result::ok).collect()
+        };
+        for (rowid, text) in rows {
+            let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            if shrink_json(&mut value) {
+                tx.execute(
+                    &format!("UPDATE {table} SET {column} = ?1 WHERE rowid = ?2"),
+                    params![value.to_string(), rowid],
+                )?;
+            }
+        }
+    }
+    tx.execute("INSERT INTO meta (key, value) VALUES ('ids_53', '1')", [])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Shifts every number above [`MAX_SAFE_ID`]; true when something changed.
+fn shrink_json(value: &mut Value) -> bool {
+    match value {
+        Value::Number(n) => match n.as_u64() {
+            Some(id) if id > MAX_SAFE_ID => {
+                *value = Value::from(id >> 11);
+                true
+            }
+            _ => false,
+        },
+        Value::Array(items) => items.iter_mut().fold(false, |c, v| shrink_json(v) | c),
+        Value::Object(map) => map.values_mut().fold(false, |c, v| shrink_json(v) | c),
+        _ => false,
+    }
+}
+
 pub struct SqliteStore {
     db: Mutex<Connection>,
     clock: Clock,
@@ -168,8 +262,10 @@ impl SqliteStore {
 
     fn init(db: Connection) -> Result<Self, StoreError> {
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "foreign_keys", "ON")?;
         db.execute_batch(SCHEMA)?;
+        // Before foreign keys are on: it rewrites keys that rows refer to.
+        shrink_ids(&db)?;
+        db.pragma_update(None, "foreign_keys", "ON")?;
         // Databases from before memories had an origin.
         let _ = db.execute(
             "ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'clanky'",
@@ -484,6 +580,8 @@ impl SqliteStore {
             }
             (table::PROJECTS, Op::Delete) => {
                 db.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+                // The chat is append-only and has no deletes of its own.
+                db.execute("DELETE FROM chat_lines WHERE project_id = ?1", params![id])?;
             }
             (table::ARTIFACTS, Op::Put) => {
                 let mut artifact: Artifact = match serde_json::from_value(p.clone()) {
@@ -576,9 +674,16 @@ impl SqliteStore {
                     params![id, ns, key, p["value"].to_string()],
                 )?;
             }
-            (table::THREADS | table::DECISIONS, Op::Delete) => {
-                let sql = format!("DELETE FROM {} WHERE id = ?1", c.table);
-                db.execute(&sql, params![id])?;
+            (table::THREADS, Op::Delete) => {
+                db.execute("DELETE FROM threads WHERE id = ?1", params![id])?;
+                // Messages are append-only and go with their thread.
+                db.execute(
+                    "DELETE FROM thread_messages WHERE thread_id = ?1",
+                    params![id],
+                )?;
+            }
+            (table::DECISIONS, Op::Delete) => {
+                db.execute("DELETE FROM decisions WHERE id = ?1", params![id])?;
             }
             _ => return Ok(false),
         }
@@ -1242,6 +1347,24 @@ impl ThreadStore for SqliteStore {
         }
     }
 
+    fn remove_project(&self, project: ProjectId) {
+        let db = self.db.lock().unwrap();
+        let p = project.0 as i64;
+        let _ = db.execute(
+            "DELETE FROM thread_messages WHERE thread_id IN \
+             (SELECT id FROM threads WHERE project_id = ?1)",
+            params![p],
+        );
+        self.delete_where(
+            &db,
+            table::DECISIONS,
+            "decisions WHERE thread_id IN (SELECT id FROM threads WHERE project_id = ?1)",
+            &p,
+        );
+        self.delete_where(&db, table::THREADS, "threads WHERE project_id = ?1", &p);
+        let _ = db.execute("DELETE FROM chat_lines WHERE project_id = ?1", params![p]);
+    }
+
     fn chat_lines(&self, project: ProjectId) -> Vec<Value> {
         self.json_rows(
             "SELECT data FROM chat_lines WHERE project_id = ?1 ORDER BY seq",
@@ -1264,6 +1387,46 @@ mod tests {
             assurance: Assurance::Verified,
             display_name: "o".into(),
         }
+    }
+
+    #[test]
+    fn ids_too_big_for_javascript_are_shrunk_once() {
+        let path = std::env::temp_dir().join(format!("clanky-ids-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let big: u64 = 6672939324288769462;
+        let small = big >> 11;
+        {
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(SCHEMA).unwrap();
+            let data = format!(
+                r#"{{"id":{big},"name":"Clanky","owner":"o","instructions":"","sources":[],"members":[],"include_household":false,"archived":false}}"#
+            );
+            db.execute(
+                "INSERT INTO projects (id, data) VALUES (?1, ?2)",
+                params![big as i64, data],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO memories (id, scope, project_id, owner, text, created) \
+                 VALUES (7, 'project', ?1, 'o', 'remember', 0)",
+                params![big as i64],
+            )
+            .unwrap();
+        }
+        for _ in 0..2 {
+            let store = Arc::new(SqliteStore::open(&path).unwrap());
+            let svc = ProjectService::new(store.clone(), store.clone());
+            let list = svc.list(&owner(), true);
+            assert_eq!(list.len(), 1);
+            assert_eq!(list[0].id, ProjectId(small));
+            assert_eq!(list[0].name, "Clanky");
+            let memories = store.list(
+                &UserScope::in_project(&owner(), &list[0]),
+                Scope::Project(ProjectId(small)),
+            );
+            assert_eq!(memories.len(), 1);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

@@ -19,6 +19,7 @@ import {
   type TaskState,
   type TestRun,
 } from "./bridge";
+import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
 import { isAppName } from "./bridge";
 
@@ -293,6 +294,27 @@ function renderRepo(): void {
       item("Remove from workspace…", panel("remove"), true),
     );
   }
+  // The same actions on right-click, plus copying the path.
+  contextMenu(row, () => [
+    { label: p.repo ? "Change repository…" : "Link a repository…", disabled: !p.can_manage, run: panel("change") },
+    { label: "Rename in workspace", disabled: !p.can_manage, run: panel("rename") },
+    ...(p.repo
+      ? [
+          { label: "Open folder", disabled: !p.can_manage, run: () => act(() => api.codeOpenFolder(p.id)) },
+          {
+            label: "Fetch from remote",
+            disabled: !p.can_manage,
+            run: () =>
+              act(async () => {
+                page.note = { text: await api.codeFetch(p.id), undo: null };
+              }),
+          },
+          { label: "Copy path", run: () => copyText(p.repo!) },
+          "-" as const,
+          { label: "Remove from workspace…", danger: true, disabled: !p.can_manage, run: panel("remove") },
+        ]
+      : []),
+  ]);
   row.replaceChildren(
     el(
       "div",
@@ -442,6 +464,12 @@ function renderNav(): void {
         el("span", { class: "sess-meta" }, `${agentName(t.backend)}, ${STATE_LABEL[t.state].toLowerCase()}`),
       );
       b.addEventListener("click", () => void selectTask(t.id));
+      contextMenu(b, () => [
+        { label: "Open", key: "Enter", run: () => selectTask(t.id) },
+        { label: "Copy task", run: () => copyText(t.goal) },
+        ...(t.branch ? [{ label: "Copy branch name", run: () => copyText(t.branch!) }] : []),
+        ...taskActions(t),
+      ]);
       return b;
     }),
   );
@@ -457,14 +485,44 @@ function renderNav(): void {
         el("span", { class: "file-name" }, f.path),
         el("span", { class: "file-mark", title: f.status === "modified" ? "Changed" : f.status === "added" ? "New file" : "Deleted" }, mark),
       );
-      b.addEventListener("click", () => {
+      const show = () => {
         page.view = f.path;
         render();
-      });
+      };
+      b.addEventListener("click", show);
+      contextMenu(b, () => [
+        { label: "Show diff", key: "Enter", run: show },
+        { label: "Ask the agent about this file", disabled: page.project === null, run: () => draft(`In ${f.path}: `) },
+        "-",
+        { label: "Copy path", run: () => copyText(f.path) },
+        { label: "Copy file name", run: () => copyText(baseName(f.path)) },
+      ]);
       return b;
     }),
   );
   if (files.length === 0) $(".files").append(el("p", { class: "hint" }, page.task === null ? "Nothing yet." : "No changes yet."));
+}
+
+/** What you can do with a task right now, as menu items after a separator. */
+function taskActions(task: TaskInfo): MenuEntry[] {
+  if (task.state === "review") {
+    return [
+      "-",
+      { label: "Accept changes", run: () => act(() => api.codeAccept(task.id)) },
+      { label: "Reject", danger: true, run: () => act(() => api.codeReject(task.id)) },
+    ];
+  }
+  if (ACTIVE.includes(task.state)) return ["-", { label: "Stop", run: () => act(() => api.codeCancel(task.id)) }];
+  return [];
+}
+
+/** Puts text in the composer and moves the cursor to its end. */
+function draft(text: string): void {
+  const box = $<HTMLTextAreaElement>("#composer");
+  if (box.disabled) return;
+  box.value = text;
+  box.focus();
+  box.setSelectionRange(text.length, text.length);
 }
 
 function renderReview(): void {
@@ -544,6 +602,28 @@ function renderReview(): void {
 
 function diffView(file: DiffFile): HTMLElement {
   const box = el("div", { class: "diff code" });
+  const task = currentTask();
+  contextMenu(box, (target) => {
+    const row = target.closest(".ln");
+    const index = row ? Array.from(box.children).indexOf(row) : -1;
+    const line = file.lines[index];
+    // The hunk a line belongs to: from its header to the next one.
+    let start = index;
+    while (start > 0 && file.lines[start].kind !== "hunk") start--;
+    let end = start + 1;
+    while (end < file.lines.length && file.lines[end].kind !== "hunk") end++;
+    const hunk = file.lines.slice(start, end).filter((l) => l.kind !== "hunk");
+    const asPatch = hunk.map((l) => (l.kind === "add" ? "+" : l.kind === "del" ? "-" : " ") + l.text).join("\n");
+    const where = line?.n ? `${file.path}, line ${line.n}` : file.path;
+    return [
+      { label: "Ask the agent to change this", disabled: page.project === null, run: () => draft(`In ${where}: `) },
+      "-",
+      { label: "Copy", key: shortcut("Ctrl+C"), disabled: !selectionIn(box) && !line, run: () => copyText(selectionIn(box) || line?.text || "") },
+      { label: "Copy hunk", disabled: hunk.length === 0, run: () => copyText(asPatch) },
+      { label: "Copy path", run: () => copyText(file.path) },
+      ...(task ? taskActions(task) : []),
+    ];
+  });
   for (const line of file.lines) {
     if (line.kind === "hunk") {
       box.append(el("div", { class: "ln ln-hunk" }, el("span", { class: "lnum" }), el("span", { class: "sign" }), el("span", {}, line.text)));
@@ -710,6 +790,13 @@ function runCard(name: string, task: TaskInfo, steps: PlanStep[], active: boolea
 function renderChat(): void {
   const chat = $(".chat");
   const list = el("div", { class: "chat-list" });
+  contextMenu(list, (target) => {
+    const msg = target.closest<HTMLElement>(".me, .bot, .note-line");
+    if (!msg) return [];
+    const text = msg.innerText.trim();
+    const copy: MenuEntry = { label: "Copy", key: shortcut("Ctrl+C"), run: () => copyText(selectionIn(msg) || text) };
+    return msg.classList.contains("me") ? [{ label: "Edit and resend", run: () => draft(text) }, copy] : [copy];
+  });
   const task = currentTask();
   const events = task ? page.events.get(task.id) ?? [] : [];
   if (!task) {

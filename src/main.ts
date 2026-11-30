@@ -5,6 +5,9 @@
  * him or the bubble and it becomes the full chat; move away and it folds back. Clicking
  * Clanky opens the chat and keeps it open until you close it.
  *
+ * Right-click Clanky for his menu. The overlay window grows while a menu is open so the
+ * menu fits, and the menu counts as a part of the window that takes clicks.
+ *
  * Window sizing is done in Rust (`overlay_fit`); this file only decides when.
  */
 import "./fonts";
@@ -12,6 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
 import { api, type Preferences } from "./bridge";
 import { Bubble } from "./chat";
+import { contextMenu, setMenuHost, type MenuEntry } from "./contextmenu";
 
 /** Room under the bubble for its shadow. */
 const SHADOW_SPACE = 48;
@@ -22,6 +26,8 @@ const CLOSE_MS = 180;
 const HOVER_IN_MS = 250;
 /** Grace period after the cursor leaves before the chat folds back. */
 const HOVER_OUT_MS = 700;
+/** The tallest the overlay window gets (see `overlay::fit`). */
+const MAX_HEIGHT = 900;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -35,9 +41,12 @@ async function boot() {
   const avatar = new Avatar();
   avatar.element.tabIndex = 0;
   avatar.element.setAttribute("role", "button");
-  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click for the menu.");
+  avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click or Shift+F10 for the menu.");
   stage.prepend(avatar.element);
-  const bubble = new Bubble(() => void close());
+  const bubble = new Bubble(
+    () => void close(),
+    () => void open(),
+  );
   holder.append(bubble.element);
 
   let nudging = 0; // id of the running nudge; 0 = none
@@ -48,11 +57,14 @@ async function boot() {
   let hoverTimer = 0;
   /** Newest Clanky message already shown or present at startup. */
   let lastSpoken = 0;
+  /** The open right-click menu, if any, in window coordinates. */
+  let menuBox: DOMRect | null = null;
 
   const fit = () => {
     // offsetTop/offsetHeight ignore the pop animation's transform.
     const el = bubble.element;
-    const height = bubble.isOpen ? el.offsetTop + el.offsetHeight + SHADOW_SPACE : stage.offsetHeight;
+    let height = bubble.isOpen ? el.offsetTop + el.offsetHeight + SHADOW_SPACE : stage.offsetHeight;
+    if (menuBox) height = Math.max(height, Math.ceil(menuBox.bottom) + 8);
     reportHitRegions();
     return api.overlayFit(height).catch(() => {});
   };
@@ -75,6 +87,7 @@ async function boot() {
       // Include the tail above the bubble.
       regions.push({ ...b, y: b.y - 16, height: b.height + 16 });
     }
+    if (menuBox) regions.push({ x: menuBox.x, y: menuBox.y, width: menuBox.width, height: menuBox.height });
     void api.overlayHitRegions(regions).catch(() => {});
   }
 
@@ -203,10 +216,39 @@ async function boot() {
     document.addEventListener(ev, () => void api.activity().catch(() => {}), { capture: true });
   }
 
-  avatar.element.addEventListener("contextmenu", (e) => {
-    e.preventDefault();
-    void api.overlayMenu();
+  // Menus may use the screen below the window's top; the window grows to fit them.
+  setMenuHost({
+    bounds: () => {
+      const screenBottom = screen.availHeight + ((screen as Screen & { availTop?: number }).availTop ?? 0);
+      return { width: innerWidth, height: Math.min(MAX_HEIGHT, Math.max(innerHeight, screenBottom - screenY)) };
+    },
+    onChange: (box) => {
+      // Take focus so the keyboard works in the menu and a click elsewhere closes it.
+      if (box && !menuBox) void win.setFocus().catch(() => {});
+      menuBox = box;
+      void fit();
+    },
   });
+
+  const place = (placement: Preferences["placement"]) => prefs && void api.setPrefs({ ...prefs, placement }).then(applyPrefs);
+  const spriteMenu = (): MenuEntry[] => [
+    { label: bubble.isOpen && bubble.isChat ? "Close chat" : "Talk to Clanky", key: "Enter", run: () => (bubble.isOpen && bubble.isChat ? close() : open(nudging !== 0)) },
+    { label: "Open workspace", run: () => api.openWorkspace() },
+    { label: "Open projects", run: () => api.openProjects() },
+    "-",
+    { label: "Stay on top", checked: prefs?.stay_on_top ?? true, run: () => prefs && api.setPrefs({ ...prefs, stay_on_top: !prefs.stay_on_top }).then(applyPrefs) },
+    {
+      label: "Move to",
+      sub: [
+        { label: "Bottom right", run: () => place("bottom_right") },
+        { label: "Bottom left", run: () => place("bottom_left") },
+      ],
+    },
+    "-",
+    { label: "Settings…", run: () => api.openSettings() },
+    { label: "Quit Clanky", run: () => api.menuAction("quit") },
+  ];
+  contextMenu(avatar.element, spriteMenu);
   avatar.element.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();

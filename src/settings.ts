@@ -5,6 +5,7 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
+import { contextMenu, type MenuEntry } from "./contextmenu";
 import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type Profile, type ProviderChoice, type Status, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
 /** `claude --model` aliases; each picks the latest model of its kind. */
@@ -56,7 +57,21 @@ function el<K extends keyof HTMLElementTagNameMap>(
 /** A row: title and description on the left, a control on the right. */
 function row(title: string, desc: string, control: HTMLElement, labelFor?: string): HTMLElement {
   const name = labelFor ? el("label", { class: "row-title", htmlFor: labelFor }, title) : el("span", { class: "row-title" }, title);
-  return el("div", { class: "row" }, el("div", { class: "row-text" }, name, el("span", { class: "row-desc" }, desc)), control);
+  const node = el("div", { class: "row" }, el("div", { class: "row-text" }, name, el("span", { class: "row-desc" }, desc)), control);
+  // Text fields get their own menu; elsewhere the row's controls are in the menu too.
+  contextMenu(node, (target) => (target.closest("input, textarea") ? [] : controlMenu(title, control)));
+  return node;
+}
+
+/** The buttons, switches and choices of a row, as menu items. */
+function controlMenu(title: string, control: HTMLElement): MenuEntry[] {
+  const buttons = control instanceof HTMLButtonElement ? [control] : Array.from(control.querySelectorAll("button"));
+  return buttons.map((b) => {
+    const run = () => b.click();
+    if (b.getAttribute("role") === "switch") return { label: title, checked: b.getAttribute("aria-checked") === "true", disabled: b.disabled, run };
+    if (b.hasAttribute("aria-pressed")) return { label: b.textContent ?? "", checked: b.getAttribute("aria-pressed") === "true", disabled: b.disabled, run };
+    return { label: b.textContent ?? "", disabled: b.disabled, run };
+  });
 }
 
 function toggle(label: string, on: boolean, change: (on: boolean) => void): HTMLButtonElement {

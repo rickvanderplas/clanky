@@ -7,6 +7,7 @@
  * click him.
  */
 import { api, type ChatView } from "./bridge";
+import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
 
 const SCREW_A = `<svg aria-hidden="true" class="screw screw-top" width="9" height="9" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4.5"/><path d="M2.4 7.6 L7.6 2.4"/></svg>`;
@@ -35,7 +36,11 @@ export class Bubble {
   private showSuggestions = true;
   private mode: "speech" | "chat" = "chat";
 
-  constructor(private onClose: () => void) {
+  /** `onReply` opens the full chat with the cursor in the input. */
+  constructor(
+    private onClose: () => void,
+    private onReply: () => void,
+  ) {
     this.element.className = "bubble";
     this.element.hidden = true;
     this.element.innerHTML = `
@@ -73,7 +78,16 @@ export class Bubble {
     });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") this.onClose();
+      // Up in an empty input brings back what you said last, to edit and send again.
+      if (e.key === "ArrowUp" && !this.input.value) {
+        const mine = this.view.messages.filter((m) => m.author === "you").at(-1);
+        if (mine) {
+          e.preventDefault();
+          this.editAgain(mine.text);
+        }
+      }
     });
+    contextMenu($(".panel"), () => this.panelMenu());
   }
 
   get isOpen(): boolean {
@@ -137,6 +151,47 @@ export class Bubble {
     this.render();
   }
 
+  private editAgain(text: string): void {
+    this.onReply();
+    this.input.value = text;
+    this.input.focus();
+    this.input.setSelectionRange(text.length, text.length);
+  }
+
+  /** Copies the selected part of a message, or all of it. */
+  private copy(el: HTMLElement, text: string): void {
+    copyText(selectionIn(el) || text);
+  }
+
+  private panelMenu(): MenuEntry[] {
+    if (this.mode === "chat") return [{ label: "Close chat", key: "Esc", run: () => this.onClose() }];
+    const last = this.speech()[0];
+    return [
+      { label: "Reply", run: () => this.onReply() },
+      ...(last ? [{ label: "Copy text", run: () => copyText(last.text) }] : []),
+      "-",
+      { label: "Dismiss", run: () => this.onClose() },
+    ];
+  }
+
+  private messageMenu(el: HTMLElement, m: ChatView["messages"][number]): MenuEntry[] {
+    if (m.author === "you") {
+      return [
+        { label: "Edit and resend", key: "Up", disabled: this.view.answering, run: () => this.editAgain(m.text) },
+        { label: "Copy", key: shortcut("Ctrl+C"), run: () => this.copy(el, m.text) },
+      ];
+    }
+    if (this.mode === "speech") {
+      return [{ label: "Reply", run: () => this.onReply() }, { label: "Copy text", run: () => this.copy(el, m.text) }, "-", { label: "Dismiss", run: () => this.onClose() }];
+    }
+    return [
+      { label: "Reply", key: "Enter", run: () => this.onReply() },
+      { label: "Copy", key: shortcut("Ctrl+C"), run: () => this.copy(el, m.text) },
+      "-",
+      { label: "Close chat", key: "Esc", run: () => this.onClose() },
+    ];
+  }
+
   private async submit(text: string): Promise<void> {
     if (!text.trim() || this.view.answering) return;
     if (await api.chatSend(text)) this.input.value = "";
@@ -167,6 +222,7 @@ export class Bubble {
         el.classList.add("msg", "clanky");
       }
       if (!this.seen.has(m.id)) el.classList.add("msg-in");
+      contextMenu(el, () => this.messageMenu(el, m));
       return el;
     });
     this.list.replaceChildren(...nodes);

@@ -1,0 +1,151 @@
+/* Right-click menus; see src/contextmenu.ts and docs/BRAND.md ("Context menus"). */
+.cm {
+  position: fixed;
+  z-index: 1000;
+  min-width: 232px;
+  max-width: 300px;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: rgba(46, 40, 37, 0.78);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(214, 140, 96, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 44px rgba(8, 10, 14, 0.55);
+  font: 500 14px "Schibsted Grotesk", system-ui, sans-serif;
+  color: var(--cream, #efe6d2);
+  text-shadow: none;
+  transform-origin: var(--ox, 0) var(--oy, 0);
+  animation: cm-in 0.12s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+/* A submenu appears where it is needed; only the top menu animates. */
+.cm.cm-sub {
+  animation: none;
+}
+
+@keyframes cm-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.cm-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #efe6d2;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  outline: none;
+}
+
+.cm-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cm-item .k {
+  margin-left: auto;
+  color: #a89888;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-more {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: #c2b3a6;
+}
+
+.cm-item .k + .cm-more {
+  margin-left: 0;
+}
+
+.cm-item.act,
+.cm-item.open {
+  background: #463a33;
+}
+
+.cm-item.act .k {
+  color: #c2b3a6;
+}
+
+.cm-item.danger {
+  color: #f0b3a3;
+}
+
+.cm-item.danger.act {
+  background: rgba(181, 67, 46, 0.32);
+  color: #ffd9cf;
+}
+
+.cm-item.dis {
+  color: #7d6d61;
+  cursor: default;
+}
+
+.cm-item.dis .k {
+  color: #7d6d61;
+}
+
+.cm-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: #4a3d35;
+}
+
+.cm-head {
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #a89888;
+}
+
+.cm-check {
+  width: 14px;
+  flex-shrink: 0;
+  color: #e3a27a;
+  text-align: center;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .cm {
+    background: #2e2826;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm {
+    animation: cm-fade 0.12s both;
+  }
+  @keyframes cm-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

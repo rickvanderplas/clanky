@@ -316,6 +316,18 @@ export interface SyncDevice {
   this_device: boolean;
 }
 
+/** A tab of the shared terminal; mirrors `clanky_tools::terminal::TabView`. */
+export interface TerminalTab {
+  id: number;
+  title: string;
+  shell: string;
+  cwd: string;
+  clanky_allowed: boolean;
+  clanky_used: boolean;
+  clanky_running: string | null;
+  exited: boolean;
+}
+
 export const api = {
   syncView: () => invoke<SyncView>("sync_view"),
   syncConnect: (address: string, code: string) => invoke<SyncView>("sync_connect", { address, code }),
@@ -362,7 +374,7 @@ export const api = {
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
-  /** Runs an item of Clanky's tray menu: "talk", "projects", "workspace", "settings", "quit". */
+  /** Runs an item of Clanky's tray menu: "talk", "say", "workspace", "terminal", "settings", "quit". */
   menuAction: (id: string) => invoke<void>("menu_action", { id }),
   clipboardRead: () => invoke<string>("clipboard_read"),
   clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
@@ -402,7 +414,6 @@ export const api = {
   usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
 
   openProjects: () => invoke<void>("projects_open"),
-  projectsGlass: () => invoke<"native" | "solid">("projects_glass"),
   projects: () => invoke<ProjectSummary[]>("projects_list"),
   createProject: (name: string) => invoke<number>("project_create", { name }),
   project: (id: number) => invoke<ProjectView>("project_view", { id }),
@@ -432,6 +443,20 @@ export const api = {
   sendProjectChat: (id: number, text: string) => invoke<string>("project_chat_send", { id, text }),
 
   openWorkspace: () => invoke<void>("workspace_open"),
+  openTerminal: () => invoke<void>("terminal_open"),
+  terminalTabs: () => invoke<TerminalTab[]>("terminal_tabs"),
+  terminalNew: (cwd: string | null, cols: number, rows: number) => invoke<TerminalTab>("terminal_new", { cwd, cols, rows }),
+  terminalInput: (id: number, data: string) => invoke<void>("terminal_input", { id, data }),
+  terminalResize: (id: number, cols: number, rows: number) => invoke<void>("terminal_resize", { id, cols, rows }),
+  terminalSnapshot: (id: number) => invoke<string>("terminal_snapshot", { id }),
+  terminalRename: (id: number, title: string) => invoke<void>("terminal_rename", { id, title }),
+  terminalSetClanky: (id: number, allowed: boolean) => invoke<void>("terminal_set_clanky", { id, allowed }),
+  terminalInterrupt: (id: number) => invoke<void>("terminal_interrupt", { id }),
+  terminalClose: (id: number) => invoke<void>("terminal_close", { id }),
+  onTerminalOutput: (cb: (id: number, data: string) => void): Promise<UnlistenFn> =>
+    listen<{ id: number; data: string }>("terminal:output", (e) => cb(e.payload.id, e.payload.data)),
+  onTerminalTabs: (cb: (tabs: TerminalTab[]) => void): Promise<UnlistenFn> =>
+    listen<TerminalTab[]>("terminal:tabs", (e) => cb(e.payload)),
   codeOverview: () => invoke<CodeOverview>("code_overview"),
   codeEvents: (task: number) => invoke<TaskEvent[]>("code_events", { task }),
   codeDiff: (task: number) => invoke<string>("code_diff", { task }),

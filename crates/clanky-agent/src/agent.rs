@@ -360,15 +360,12 @@ impl Agent {
             context: join_context(turn.context, self.recall(principal, project, turn.text)),
         });
 
-        let tools: Vec<ToolSpec> = if provider.supports_tools() {
-            self.tools
-                .specs()
-                .into_iter()
-                .filter(|t| self.policy.decide(principal, t) != Decision::Deny)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let tools: Vec<ToolSpec> = self
+            .tools
+            .specs()
+            .into_iter()
+            .filter(|t| self.policy.decide(principal, t) != Decision::Deny)
+            .collect();
         let system = self.system_prompt(principal, project);
         // Text of every step, shown as separate paragraphs.
         let mut paragraphs: Vec<String> = Vec::new();

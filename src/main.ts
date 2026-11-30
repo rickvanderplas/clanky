@@ -244,7 +244,7 @@ async function boot() {
     { label: "Chat history…", key: shortcut("Ctrl+H"), run: () => api.openHistory() },
     "-",
     { label: "Open workspace", run: () => api.openWorkspace() },
-    { label: "Open projects", run: () => api.openProjects() },
+    { label: "Open terminal", run: () => api.openTerminal() },
     "-",
     { label: "Stay on top", checked: prefs?.stay_on_top ?? true, run: () => prefs && api.setPrefs({ ...prefs, stay_on_top: !prefs.stay_on_top }).then(applyPrefs) },
     {

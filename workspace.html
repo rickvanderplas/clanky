@@ -11,7 +11,8 @@
       <div class="sheen" aria-hidden="true"></div>
       <div class="titlebar" data-tauri-drag-region>
         <span class="title-name" data-tauri-drag-region>Clanky</span>
-        <span class="title-project" data-tauri-drag-region></span>
+        <span class="title-page" data-tauri-drag-region>Workspace</span>
+        <span class="title-sub" data-tauri-drag-region></span>
         <span class="title-branch" data-tauri-drag-region hidden>
           <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="5" r="2.5" /><circle cx="6" cy="19" r="2.5" /><circle cx="18" cy="8" r="2.5" /><path d="M6 7.5v9M18 10.5c0 4-6 3.5-11 6.5" /></svg>
           <span class="branch-name"></span>
@@ -28,67 +29,72 @@
         </button>
       </div>
       <div class="body">
-        <nav aria-label="Project">
-          <div class="group">
-            <label class="group-title" for="project">Project</label>
-            <select id="project" class="field"></select>
-            <div class="repo-row"></div>
-            <div class="add-repo" hidden>
-              <label class="hint" for="repo-path">Link a local git repository to start.</label>
-              <input id="repo-path" class="field" placeholder="Path to a repository" spellcheck="false" autocomplete="off" />
-              <button type="button" class="btn-outline add-repo-btn">Add repository</button>
+        <nav aria-label="Workspace">
+          <div class="switcher"></div>
+          <div class="side-project"></div>
+          <div class="side-code code-scope" hidden>
+            <div class="group">
+              <h2 class="group-title">Repository</h2>
+              <div class="repo-row"></div>
+            </div>
+            <div class="group">
+              <h2 class="group-title">Sessions</h2>
+              <div class="sessions"></div>
+              <button type="button" class="btn-text new-session">New session</button>
+            </div>
+            <div class="group">
+              <h2 class="group-title">Changed files</h2>
+              <div class="files"></div>
             </div>
           </div>
-          <div class="group">
-            <h2 class="group-title">Sessions</h2>
-            <div class="sessions"></div>
-            <button type="button" class="btn-text new-session">New session</button>
-          </div>
-          <div class="group">
-            <h2 class="group-title">Changed files</h2>
-            <div class="files"></div>
-          </div>
+          <div class="screws" aria-hidden="true"><span class="screw"></span><span class="screw"></span></div>
         </nav>
-        <main>
-          <section class="manage" hidden></section>
-          <div class="tabs" role="tablist" aria-label="Review"></div>
-          <div class="review">
-            <div class="review-head">
-              <div class="review-title">
-                <span class="review-name"></span>
-                <span class="review-stats"></span>
+        <div class="ws-content">
+          <div class="ws-tabs" role="tablist" aria-label="Project"></div>
+          <main class="pane-project"></main>
+          <div class="code-view code-scope" hidden>
+            <div class="code-main">
+              <section class="manage" hidden></section>
+              <div class="tabs" role="tablist" aria-label="Review"></div>
+              <div class="review">
+                <div class="review-head">
+                  <div class="review-title">
+                    <span class="review-name"></span>
+                    <span class="review-stats"></span>
+                  </div>
+                  <div class="review-actions"></div>
+                </div>
+                <div class="review-body"></div>
               </div>
-              <div class="review-actions"></div>
+              <div class="console">
+                <div class="tabs console-tabs" role="tablist" aria-label="Output">
+                  <button type="button" class="tab on" data-console="terminal">Terminal</button>
+                  <button type="button" class="tab" data-console="log">Agent log</button>
+                </div>
+                <div class="console-body code" tabindex="0"></div>
+              </div>
             </div>
-            <div class="review-body"></div>
+            <section class="code-chat" aria-label="Chat with the coding agent">
+              <div class="who">
+                <div class="who-sprite"></div>
+                <div class="who-text">
+                  <span class="who-name">Clanky</span>
+                  <span class="who-state">Ready</span>
+                </div>
+              </div>
+              <div class="chat" aria-live="polite"></div>
+              <div class="composer-box">
+                <label for="code-composer" class="sr-only">Message the coding agent</label>
+                <textarea id="code-composer" rows="2" placeholder="Give a coding agent a task"></textarea>
+                <div class="composer-row">
+                  <div class="segmented agents" role="group" aria-label="Agent"></div>
+                  <span class="composer-space"></span>
+                  <button type="button" class="btn-copper send">Send</button>
+                </div>
+              </div>
+            </section>
           </div>
-          <div class="console">
-            <div class="tabs console-tabs" role="tablist" aria-label="Output">
-              <button type="button" class="tab on" data-console="terminal">Terminal</button>
-              <button type="button" class="tab" data-console="log">Agent log</button>
-            </div>
-            <div class="console-body code" tabindex="0"></div>
-          </div>
-        </main>
-        <aside aria-label="Chat with Clanky">
-          <div class="who">
-            <div class="who-sprite"></div>
-            <div class="who-text">
-              <span class="who-name">Clanky</span>
-              <span class="who-state">Ready</span>
-            </div>
-          </div>
-          <div class="chat" aria-live="polite"></div>
-          <div class="composer-box">
-            <label for="composer" class="sr-only">Message the coding agent</label>
-            <textarea id="composer" rows="2" placeholder="Give a coding agent a task"></textarea>
-            <div class="composer-row">
-              <div class="segmented agents" role="group" aria-label="Agent"></div>
-              <span class="composer-space"></span>
-              <button type="button" class="btn-copper send">Send</button>
-            </div>
-          </div>
-        </aside>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/workspace.ts"></script>

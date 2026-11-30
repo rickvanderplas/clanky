@@ -294,6 +294,27 @@ function renderRepo(): void {
       item("Remove from workspace…", panel("remove"), true),
     );
   }
+  // The same actions on right-click, plus copying the path.
+  contextMenu(row, () => [
+    { label: p.repo ? "Change repository…" : "Link a repository…", disabled: !p.can_manage, run: panel("change") },
+    { label: "Rename in workspace", disabled: !p.can_manage, run: panel("rename") },
+    ...(p.repo
+      ? [
+          { label: "Open folder", disabled: !p.can_manage, run: () => act(() => api.codeOpenFolder(p.id)) },
+          {
+            label: "Fetch from remote",
+            disabled: !p.can_manage,
+            run: () =>
+              act(async () => {
+                page.note = { text: await api.codeFetch(p.id), undo: null };
+              }),
+          },
+          { label: "Copy path", run: () => copyText(p.repo!) },
+          "-" as const,
+          { label: "Remove from workspace…", danger: true, disabled: !p.can_manage, run: panel("remove") },
+        ]
+      : []),
+  ]);
   row.replaceChildren(
     el(
       "div",

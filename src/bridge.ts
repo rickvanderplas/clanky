@@ -331,7 +331,7 @@ export const api = {
 
   /** Sets the overlay window's height; nothing on screen moves. */
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
-  /** Runs an item of Clanky's tray menu: "talk", "projects", "workspace", "settings", "quit". */
+  /** Runs an item of Clanky's tray menu: "talk", "say", "workspace", "settings", "quit". */
   menuAction: (id: string) => invoke<void>("menu_action", { id }),
   clipboardRead: () => invoke<string>("clipboard_read"),
   clipboardWrite: (text: string) => invoke<void>("clipboard_write", { text }),
@@ -371,7 +371,6 @@ export const api = {
   usageReport: (days: number) => invoke<UsageReport>("usage_report", { days, utcOffset: -new Date().getTimezoneOffset() * 60 }),
 
   openProjects: () => invoke<void>("projects_open"),
-  projectsGlass: () => invoke<"native" | "solid">("projects_glass"),
   projects: () => invoke<ProjectSummary[]>("projects_list"),
   createProject: (name: string) => invoke<number>("project_create", { name }),
   project: (id: number) => invoke<ProjectView>("project_view", { id }),

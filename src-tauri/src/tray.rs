@@ -35,7 +35,6 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
-    let projects = MenuItem::with_id(app, "projects", "Projects", true, None::<&str>)?;
     let workspace = MenuItem::with_id(app, "workspace", "Workspace", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Clanky", true, None::<&str>)?;
@@ -44,7 +43,6 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &talk,
             &say,
-            &projects,
             &workspace,
             &settings,
             &PredefinedMenuItem::separator(app)?,
@@ -65,12 +63,8 @@ pub fn run(app: &AppHandle, id: &str) {
                 chat.say(sample_line(SAID.fetch_add(1, Ordering::Relaxed)));
             }
         }
-        "projects" => {
-            if let Err(e) = crate::projects::open(app) {
-                eprintln!("[clanky] could not open projects: {e}");
-            }
-        }
-        "workspace" => {
+        // "projects" is the old name for the workspace, kept for menus that still send it.
+        "workspace" | "projects" => {
             if let Err(e) = crate::workspace_window::open(app) {
                 eprintln!("[clanky] could not open the workspace: {e}");
             }

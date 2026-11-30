@@ -178,7 +178,6 @@ pub fn run() {
             bridge::usage_summary,
             bridge::usage_report,
             projects::projects_open,
-            projects::projects_glass,
             projects::projects_list,
             projects::project_create,
             projects::project_view,

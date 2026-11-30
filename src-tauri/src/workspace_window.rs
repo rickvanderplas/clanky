@@ -1,5 +1,6 @@
-//! The workspace: Clanky's review-first coding window (ADR 0002). Same glass and title
-//! bar as the settings window.
+//! The workspace: one window for every project (ADR 0003) with its overview, chat and
+//! threads, code review (ADR 0002), artifacts and settings. Same glass and title bar as
+//! the settings window.
 
 use tauri::AppHandle;
 
@@ -12,6 +13,6 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         "workspace.html",
         "Clanky workspace",
         (1320.0, 860.0),
-        (900.0, 600.0),
+        (960.0, 600.0),
     )
 }

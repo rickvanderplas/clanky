@@ -12,8 +12,11 @@ import {
   api,
   type ArtifactView,
   type DecisionView,
+  type MemberView,
   type ProjectChatLine,
+  type ProjectSettings,
   type ProjectSummary,
+  type SourceKind,
   type ProjectView,
   type ThreadState,
   type ThreadView,
@@ -24,7 +27,45 @@ type View =
   | { kind: "project" }
   | { kind: "chat" }
   | { kind: "thread"; id: number }
-  | { kind: "artifact"; id: number; version?: number; source?: boolean };
+  | { kind: "artifact"; id: number; version?: number; source?: boolean }
+  | { kind: "settings"; section: Section };
+
+type Section = "general" | "instructions" | "sources" | "members" | "danger";
+
+const SECTIONS: [Section, string][] = [
+  ["general", "General"],
+  ["instructions", "Instructions"],
+  ["sources", "Sources"],
+  ["members", "Members"],
+  ["danger", "Archive or delete"],
+];
+
+const ADD_KINDS: [SourceKind, string, { label: string; placeholder: string; hint: string }][] = [
+  [
+    "local",
+    "Local folder",
+    {
+      label: "Folder on this device",
+      placeholder: "~/code/my-app",
+      hint: "A git checkout is linked as a repository. Other devices show it as not linked until you pick a folder there.",
+    },
+  ],
+  [
+    "web",
+    "Web page",
+    {
+      label: "Web address",
+      placeholder: "https://docs.example.com",
+      hint: "Fetched on demand. Network access follows the project setting.",
+    },
+  ],
+];
+
+const ROLE_LABEL = { owner: "Owner", editor: "Can edit", viewer: "Can chat" } as const;
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
 
 const STATE_LABEL: Record<ThreadState, string> = {
   queued: "Queued",
@@ -202,6 +243,7 @@ async function boot() {
 
   async function open(id: number, next: View = { kind: "project" }) {
     await commitDelete();
+    confirmingDelete = false;
     try {
       current = await api.project(id);
       error = "";
@@ -430,7 +472,7 @@ async function boot() {
         el(
           "div",
           { class: "actions" },
-          p.can_manage && button(p.archived ? "Restore" : "Archive", () => void archive(p, !p.archived), "btn quiet"),
+          button("Settings", () => void go({ kind: "settings", section: "general" }), "btn quiet"),
           button("Open threads", () => void go({ kind: "chat" })),
         ),
       ),
@@ -449,12 +491,6 @@ async function boot() {
       ),
       el("aside", { class: "page-side" }, sourcesSection(p), conversations(p), artifactsSection(p)),
     );
-  }
-
-  async function archive(p: ProjectView, on: boolean) {
-    await api.updateProject(p.id, { archived: on }).catch((e) => (error = String(e)));
-    await loadProjects();
-    await open(p.id);
   }
 
   function memorySection(p: ProjectView): HTMLElement {
@@ -988,6 +1024,427 @@ async function boot() {
     titleSub.textContent = section;
   }
 
+
+  // --- Project settings ---
+
+  /** A removed source that can still be put back. */
+  let removedSource: { project: number; index: number; kind: SourceKind; path: string; name: string } | null = null;
+  let confirmingDelete = false;
+  let savedNote = "";
+
+  function settingsNav(p: ProjectView, s: ProjectSettings, section: Section): Child[] {
+    const status = s.archived
+      ? "Archived"
+      : `${plural(s.sources.length, "source")}, ${plural(s.members.length, "member")}`;
+    return [
+      back(),
+      el("div", { class: "settings-head" }, el("div", { class: "settings-name" }, p.name), el("div", { class: "item-meta" }, status)),
+      el(
+        "div",
+        { class: "nav-group" },
+        ...SECTIONS.map(([id, label]) => {
+          const b = button(label, () => void go({ kind: "settings", section: id }), "item settings-item");
+          if (id === section) b.setAttribute("aria-current", "page");
+          return b;
+        }),
+      ),
+    ];
+  }
+
+  async function reloadSettings(message = "") {
+    await loadProjects();
+    if (current) current = await api.project(current.id).catch(() => current);
+    savedNote = message;
+    await render();
+  }
+
+  function settingsPage(s: ProjectSettings, section: Section): HTMLElement {
+    const page = el("div", { class: "page settings-page" });
+    const locked = s.archived || !s.can_manage;
+    if (s.archived)
+      page.append(
+        el(
+          "div",
+          { class: "banner copper", role: "status" },
+          el("span", { style: "flex:1" }, "This project is archived. It is read-only and listed under Archived."),
+          s.can_manage && button("Unarchive", () => void setArchived(s, false), "btn quiet"),
+        ),
+      );
+    const note = savedNote;
+    savedNote = "";
+    const head = (title: string, hint: string) => el("div", { class: "settings-title" }, el("h2", {}, title), el("p", { class: "note" }, hint));
+
+    if (section === "general") {
+      const name = el("input", { class: "field", id: "pname", value: s.name, disabled: locked, autocomplete: "off" });
+      const desc = el("input", { class: "field", id: "pdesc", value: s.description, disabled: locked, autocomplete: "off" });
+      const nameError = el("p", { class: "error", hidden: true }, "A name is required.");
+      const status = el("span", { class: "saved", role: "status" }, note);
+      const save = button("Save changes", async () => {
+        if (!name.value.trim()) {
+          nameError.hidden = false;
+          return;
+        }
+        try {
+          await api.updateProject(s.id, { name: name.value.trim(), description: desc.value.trim() });
+          await reloadSettings("Saved");
+        } catch (e) {
+          status.textContent = String(e);
+        }
+      });
+      const dirty = () => {
+        save.disabled = locked || (name.value.trim() === s.name && desc.value.trim() === s.description);
+        nameError.hidden = !!name.value.trim();
+        status.textContent = "";
+      };
+      name.addEventListener("input", dirty);
+      desc.addEventListener("input", dirty);
+      dirty();
+      status.textContent = note;
+      page.append(
+        head("General", "Name and short description. Both sync to your other devices."),
+        el("label", { class: "lbl", htmlFor: "pname" }, "Project name"),
+        name,
+        nameError,
+        el("label", { class: "lbl", htmlFor: "pdesc", style: "margin-top:18px" }, "Description"),
+        desc,
+        el("div", { class: "actions", style: "margin-top:18px" }, save, status),
+      );
+    }
+
+    if (section === "instructions") {
+      const instr = el("textarea", { class: "field", rows: 9, value: s.instructions, disabled: s.archived || !s.can_write });
+      instr.setAttribute("aria-label", "Project instructions");
+      const status = el("span", { class: "note", role: "status" }, note);
+      const save = button("Save instructions", async () => {
+        try {
+          await api.updateProject(s.id, { instructions: instr.value });
+          await reloadSettings("Saved. Applies from the next message.");
+        } catch (e) {
+          status.textContent = String(e);
+        }
+      });
+      const discard = button("Discard edits", () => {
+        instr.value = s.instructions;
+        dirty();
+      }, "link-btn");
+      const dirty = () => {
+        const clean = instr.value === s.instructions;
+        save.disabled = clean;
+        discard.disabled = clean;
+        status.textContent = "";
+      };
+      instr.addEventListener("input", dirty);
+      dirty();
+      status.textContent = note;
+      page.append(
+        head("Instructions", "Clanky reads these at the start of every conversation and thread in this project."),
+        instr,
+        el("div", { class: "actions", style: "margin-top:14px" }, save, discard, status),
+      );
+    }
+
+    const parts =
+      section === "sources"
+        ? sourcesSettings(s, locked, note)
+        : section === "members"
+          ? membersSettings(s, locked, note)
+          : section === "danger"
+            ? dangerSettings(s)
+            : [];
+    page.append(...parts.filter((c): c is Node | string => !!c));
+    return page;
+  }
+
+  function sourcesSettings(s: ProjectSettings, locked: boolean, note: string): Child[] {
+    const adding = el("div", { class: "stack" });
+    const addButton = button("Add source", () => openAdd("local"), "btn quiet");
+    addButton.disabled = locked;
+
+    const openAdd = (kind: SourceKind) => {
+      const cfg = ADD_KINDS.find(([k]) => k === kind)![2];
+      const value = el("input", { class: "field", id: "newsrc", placeholder: cfg.placeholder, autocomplete: "off", spellcheck: false });
+      const err = el("span", { class: "error" });
+      const add = button("Add", async () => {
+        try {
+          await api.putSource(s.id, s.sources.length, kind, value.value, false);
+          await reloadSettings();
+        } catch (e) {
+          err.textContent = String(e);
+        }
+      });
+      add.disabled = true;
+      value.addEventListener("input", () => (add.disabled = !value.value.trim()));
+      value.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && value.value.trim()) add.click();
+        if (e.key === "Escape") adding.replaceChildren();
+      });
+      const kinds = el(
+        "div",
+        { class: "view-toggle", role: "group", ariaLabel: "Source type" },
+        ...ADD_KINDS.map(([k, label]) => {
+          const b = button(label, () => openAdd(k), "seg");
+          b.setAttribute("aria-pressed", String(k === kind));
+          return b;
+        }),
+      );
+      adding.replaceChildren(
+        el(
+          "div",
+          { class: "add-box" },
+          kinds,
+          el("label", { class: "lbl", htmlFor: "newsrc", style: "margin-top:12px" }, cfg.label),
+          value,
+          el("p", { class: "note" }, cfg.hint),
+          el("div", { class: "actions" }, add, button("Cancel", () => adding.replaceChildren(), "link-btn"), err),
+        ),
+      );
+      value.focus();
+    };
+
+    const kindOf = (label: string): SourceKind =>
+      label === "Web page" ? "web" : label === "Repository" ? "repo" : label === "File" ? "file" : "folder";
+    const badge = (label: string) => (label === "Web page" ? "W" : label === "Repository" ? "G" : label === "File" ? "F" : "D");
+
+    const rows = s.sources.map((src, i) => {
+      const row = el("div", { class: "set-row" });
+      const idle = () => {
+        const change = button("Change", () => editing(), "link-btn");
+        const remove = button("Remove", () => confirming(), "link-btn");
+        change.disabled = remove.disabled = locked;
+        row.replaceChildren(
+          el("span", { class: "badge", ariaHidden: "true" }, badge(src.kind)),
+          el("div", { class: "set-text" }, el("div", {}, src.name), el("div", { class: "item-meta", title: src.path }, `${src.kind}, ${src.path}`)),
+          change,
+          remove,
+        );
+      };
+      const editing = () => {
+        const draft = el("input", { class: "field", value: src.path, ariaLabel: "New location", spellcheck: false });
+        const err = el("span", { class: "error" });
+        const save = button("Save", async () => {
+          try {
+            await api.putSource(s.id, i, kindOf(src.kind) === "repo" ? "local" : kindOf(src.kind), draft.value, true);
+            await reloadSettings();
+          } catch (e) {
+            err.textContent = String(e);
+          }
+        });
+        idle();
+        row.append(
+          el(
+            "div",
+            { class: "set-sub" },
+            el("div", { class: "actions" }, draft, save, button("Cancel", idle, "link-btn")),
+            el("p", { class: "note" }, "Memory and threads keep pointing to this source."),
+            err,
+          ),
+        );
+        draft.focus();
+      };
+      const confirming = () => {
+        idle();
+        row.append(
+          el(
+            "div",
+            { class: "set-sub confirm", role: "alert" },
+            el(
+              "span",
+              { style: "flex:1" },
+              src.kind === "Web page"
+                ? "Remove this page from the project?"
+                : "Remove from the project? Files stay where they are; Clanky just stops reading them.",
+            ),
+            button("Remove", async () => {
+              try {
+                await api.removeSource(s.id, i);
+                removedSource = { project: s.id, index: i, kind: kindOf(src.kind), path: src.path, name: src.name };
+                await reloadSettings();
+              } catch (e) {
+                error = String(e);
+                await render();
+              }
+            }, "btn danger"),
+            button("Keep", idle, "link-btn"),
+          ),
+        );
+      };
+      idle();
+      return row;
+    });
+
+    const undo =
+      removedSource && removedSource.project === s.id
+        ? el(
+            "div",
+            { class: "banner", role: "status" },
+            `Removed ${removedSource.name}.`,
+            button("Undo", async () => {
+              const r = removedSource!;
+              removedSource = null;
+              await api.putSource(r.project, r.index, r.kind, r.path, false).catch((e) => (error = String(e)));
+              await reloadSettings();
+            }, "link-btn"),
+          )
+        : null;
+
+    return [
+      el(
+        "div",
+        { class: "settings-title split" },
+        el("div", {}, el("h2", {}, "Sources"), el("p", { class: "note" }, "Repositories, folders and pages Clanky may read. Removing one never deletes files.")),
+        addButton,
+      ),
+      adding,
+      s.sources.length ? el("div", {}, ...rows) : el("p", { class: "note" }, "No sources yet."),
+      undo,
+      note && el("p", { class: "note" }, note),
+    ];
+  }
+
+  function membersSettings(s: ProjectSettings, locked: boolean, note: string): Child[] {
+    const row = (m: MemberView) => {
+      const role = el(
+        "select",
+        { class: "field role", disabled: locked, ariaLabel: `Role for ${m.name}` },
+        ...(["editor", "viewer"] as const).map((r) => el("option", { value: r, selected: m.role === r }, ROLE_LABEL[r])),
+      );
+      role.addEventListener("change", async () => {
+        await api.setMember(s.id, m.id, role.value as "editor" | "viewer").catch((e) => (error = String(e)));
+        await reloadSettings();
+      });
+      const remove = button("Remove", async () => {
+        await api.setMember(s.id, m.id, null).catch((e) => (error = String(e)));
+        await reloadSettings();
+      }, "link-btn");
+      remove.disabled = locked;
+      return el(
+        "div",
+        { class: "set-row" },
+        el("span", { class: "initial", ariaHidden: "true" }, m.name.slice(0, 1).toUpperCase()),
+        el("div", { class: "set-text" }, el("div", {}, m.you ? `${m.name} (you)` : m.name), el("div", { class: "item-meta" }, ROLE_LABEL[m.role])),
+        ...(m.role === "owner" ? [el("span", { class: "item-meta" }, "Owner")] : [role, remove]),
+      );
+    };
+    const pick = el(
+      "select",
+      { class: "field", disabled: locked || s.candidates.length === 0, ariaLabel: "Add member" },
+      ...(s.candidates.length
+        ? s.candidates.map((c) => el("option", { value: c.id }, c.name))
+        : [el("option", { value: "" }, "Everyone in the household is a member")]),
+    );
+    const add = button("Add member", async () => {
+      if (!pick.value) return;
+      await api.setMember(s.id, pick.value, "viewer").catch((e) => (error = String(e)));
+      await reloadSettings();
+    }, "btn quiet");
+    add.disabled = locked || s.candidates.length === 0;
+    return [
+      el("div", { class: "settings-title" }, el("h2", {}, "Members"), el("p", { class: "note" }, "People Clanky recognises in this project. Each member keeps their own memory and permissions.")),
+      el("div", {}, ...s.members.map(row)),
+      el("div", { class: "actions add-member" }, pick, add),
+      el("p", { class: "note" }, "Roles: Owner manages everything. Can edit changes instructions, sources and memory. Can chat only talks to Clanky."),
+      note && el("p", { class: "note" }, note),
+    ];
+  }
+
+  async function setArchived(s: ProjectSettings, on: boolean) {
+    await api.updateProject(s.id, { archived: on }).catch((e) => (error = String(e)));
+    await reloadSettings();
+  }
+
+  function dangerSettings(s: ProjectSettings): Child[] {
+    const archive = el(
+      "div",
+      { class: "danger-part" },
+      el("div", { class: "danger-name" }, "Archive project"),
+      el("p", {}, "Stops running threads, makes the project read-only and moves it to Archived. Everything stays and you can unarchive at any time."),
+      s.can_manage && button(s.archived ? "Unarchive" : "Archive project", () => void setArchived(s, !s.archived), "btn quiet"),
+    );
+    const del = el("div", { class: "danger-part last" }, el("div", { class: "danger-name red" }, "Delete project"));
+    const d = s.delete;
+    if (!confirmingDelete) {
+      const ask = button("Delete project…", () => {
+        confirmingDelete = true;
+        void render();
+      }, "btn danger-line");
+      ask.disabled = !s.can_manage;
+      del.append(el("p", {}, "Removes the project from Clanky on all your devices. This cannot be undone."), ask);
+    } else {
+      const typed = el("input", { class: "field", id: "delname", autocomplete: "off", spellcheck: false });
+      const err = el("span", { class: "error" });
+      const go2 = button("Delete project", async () => {
+        try {
+          await api.deleteProject(s.id);
+          confirmingDelete = false;
+          current = null;
+          view = { kind: "project" };
+          await loadProjects();
+          const first = projects.find((x) => !x.archived);
+          if (first) await open(first.id);
+          else await render();
+        } catch (e) {
+          err.textContent = String(e);
+        }
+      }, "btn danger");
+      go2.disabled = true;
+      typed.addEventListener("input", () => (go2.disabled = typed.value.trim() !== s.name));
+      const versions = d.versions > d.artifacts ? ` and their ${d.versions} versions` : "";
+      del.append(
+        el(
+          "div",
+          { class: "danger-box", role: "alertdialog", ariaLabel: `Delete ${s.name}?` },
+          el("div", { class: "danger-q" }, `Delete ${s.name}?`),
+          el(
+            "div",
+            { class: "two-lists" },
+            el(
+              "div",
+              {},
+              el("div", { class: "list-head red" }, "Deleted"),
+              el(
+                "ul",
+                {},
+                el("li", {}, plural(d.memories, "memory entry", "memory entries")),
+                el("li", {}, `${plural(d.artifacts, "artifact")}${versions}`),
+                el("li", {}, `${plural(d.threads, "thread")}, their chats and run logs`),
+                el("li", {}, "Instructions and member roles"),
+                el("li", {}, "Synced copies on your other devices"),
+              ),
+            ),
+            el(
+              "div",
+              {},
+              el("div", { class: "list-head green" }, "Stays"),
+              el(
+                "ul",
+                {},
+                el("li", {}, "Repositories and folders on disk"),
+                el("li", {}, "The GitHub repository and its branches"),
+                el("li", {}, "Pull requests already opened"),
+              ),
+            ),
+          ),
+          d.running > 0 && el("p", { class: "running" }, `${plural(d.running, "thread is", "threads are")} running. They will be stopped first.`),
+          el("label", { class: "lbl", htmlFor: "delname", style: "margin-top:16px" }, "Type ", el("b", {}, s.name), " to confirm"),
+          typed,
+          el(
+            "div",
+            { class: "actions", style: "margin-top:14px" },
+            go2,
+            button("Cancel", () => {
+              confirmingDelete = false;
+              void render();
+            }, "link-btn"),
+            el("span", { class: "note" }, "Prefer to keep it? Archive instead."),
+            err,
+          ),
+        ),
+      );
+      setTimeout(() => typed.focus());
+    }
+    return [el("div", { class: "settings-title" }, el("h2", {}, "Archive or delete")), archive, del];
+  }
+
   async function render() {
     clearInterval(poll);
     poll = undefined;
@@ -1025,6 +1482,20 @@ async function boot() {
     if (view.kind === "project") {
       setTitle("");
       put(projectNav(), projectPage(p));
+      return;
+    }
+    if (view.kind === "settings") {
+      const section = view.section;
+      const s = await api.projectSettings(p.id).catch((e) => {
+        error = String(e);
+        return null;
+      });
+      if (!s) {
+        view = { kind: "project" };
+        return render();
+      }
+      setTitle("Settings");
+      put(settingsNav(p, s, section), settingsPage(s, section));
       return;
     }
     if (view.kind === "artifact") {

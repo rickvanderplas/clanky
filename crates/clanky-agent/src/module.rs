@@ -25,6 +25,7 @@ use crate::confirm::Confirmations;
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Principal, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
+use crate::message::Message;
 use crate::profile::{self, ProfileService};
 use crate::project::ProjectId;
 use crate::project::{InMemoryProjects, ProjectService, ProjectStore};
@@ -34,13 +35,13 @@ use crate::provider::openai::{OpenAiConfig, DEFAULT_BASE_URL};
 use crate::provider::{
     AnthropicProvider, ClaudeCliProvider, ModelProvider, OpenAiCompatibleProvider,
 };
-use crate::sqlite::SqliteStore;
+use crate::sqlite::{ChatHistoryStore, SqliteStore};
 use crate::thread::{
     self, Limits, Runner, Thread, ThreadId, ThreadManager, ThreadRunner, ThreadStore,
 };
 use crate::tool::ToolRegistry;
 use crate::usage::{InMemoryUsage, UsageNames, UsageService, UsageStore};
-use clanky_core::chat::{Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
+use clanky_core::chat::{Author, Brain, BrainRequest, ChatService, Inbound, Reply, ReplyStream};
 use clanky_core::status::StatusService;
 use clanky_core::{Context, Module, ModuleError, Settings};
 use std::collections::HashMap;
@@ -165,7 +166,7 @@ impl Brain for AgentBrain {
             .open
             .lock()
             .unwrap()
-            .get(&(inbound.conversation_id.clone(), who.user))
+            .get(&(inbound.conversation_id.clone(), who.user.clone()))
             .copied();
         // Thread updates since the last message in this project, for the orchestrator.
         let updates = match (&self.threads, project) {
@@ -184,6 +185,26 @@ impl Brain for AgentBrain {
             }
             _ => None,
         };
+        // A conversation picked up again from the chat history, e.g. after a restart:
+        // the agent hasn't seen it yet, so it starts from what the bubble shows.
+        if project.is_none() && request.history.len() > 1 {
+            let earlier = &request.history[..request.history.len() - 1];
+            self.agent.seed(
+                &who.user,
+                &inbound.conversation_id,
+                earlier
+                    .iter()
+                    .map(|m| match m.author {
+                        Author::You => Message::user(m.text.clone()),
+                        Author::Clanky => Message::Assistant {
+                            text: m.text.clone(),
+                            tool_calls: Vec::new(),
+                            raw: None,
+                        },
+                    })
+                    .collect(),
+            );
+        }
         let turn = Turn {
             project,
             thread: None,
@@ -661,8 +682,8 @@ impl Module for AgentModule {
         let (memory, project_store, artifact_store, usage_store, thread_store, database) =
             self.stores();
         // The database itself, for sync (ADR 0004).
-        if let Some(db) = database {
-            ctx.provide(db)?;
+        if let Some(db) = &database {
+            ctx.provide(db.clone())?;
         }
         let usage = Arc::new(UsageService::new(usage_store));
         let project_names = project_store.clone();
@@ -696,6 +717,11 @@ impl Module for AgentModule {
         }));
 
         let chat = ctx.require::<ChatService>()?;
+        // The bubble's conversations go into the database too, so they sync.
+        if let Some(db) = database {
+            let owner = directory.resolve(LOCAL_CHANNELS[0], None).user;
+            chat.set_archive(Arc::new(ChatHistoryStore::new(db, owner)));
+        }
         let status = ctx.require::<StatusService>()?;
         let mut project_chat = ProjectChat::new(threads.clone());
         if let Some(store) = thread_store {
@@ -895,5 +921,71 @@ mod tests {
         assert_eq!(say("/project off"), "Left the project.");
         assert_eq!(say("/project clanky"), "Now in \"Clanky\".");
         assert_eq!(say("/project Nope"), "No project called \"Nope\".");
+    }
+
+    #[test]
+    fn a_resumed_chat_starts_from_its_history() {
+        use crate::memory::InMemoryStore;
+        use crate::provider::{MockProvider, ModelResponse};
+        use clanky_core::chat::ChatMessage;
+        let directory = Arc::new(Directory::with_owner(
+            User {
+                id: UserId::new("owner"),
+                display_name: "Sam".into(),
+                role: Role::Owner,
+                local_only: false,
+                address: String::new(),
+                formality: Formality::Informal,
+            },
+            LOCAL_CHANNELS,
+        ));
+        let reply = || ModelResponse {
+            text: "Sure.".into(),
+            ..ModelResponse::default()
+        };
+        let provider = Arc::new(MockProvider::new([reply(), reply()]));
+        let agent = Agent::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            directory,
+            Arc::new(InMemoryStore::new()),
+        );
+        let brain = AgentBrain::new(Arc::new(agent));
+        let line = |id, author, text: &str| ChatMessage {
+            id,
+            author,
+            text: text.into(),
+        };
+        let history = [
+            line(1, Author::Clanky, "Morning."),
+            line(2, Author::You, "Remember the garage"),
+            line(3, Author::Clanky, "Noted."),
+            line(4, Author::You, "What did I say?"),
+        ];
+        let inbound = Inbound {
+            conversation_id: "desktop-7".into(),
+            channel: "desktop".into(),
+            speaker: None,
+            text: "What did I say?".into(),
+        };
+        let ask = |history: &[ChatMessage]| {
+            brain
+                .reply(
+                    BrainRequest {
+                        inbound: &inbound,
+                        history,
+                    },
+                    &mut Sink,
+                )
+                .unwrap();
+        };
+        ask(&history);
+        let sent = &provider.requests()[0].messages;
+        // The greeting is dropped: a conversation starts with you.
+        assert_eq!(sent.len(), 3);
+        assert!(matches!(&sent[0], Message::User { text, .. } if text == "Remember the garage"));
+        // Seeding happens once; the agent keeps its own history after that.
+        ask(&history);
+        assert_eq!(provider.requests()[1].messages.len(), 5);
     }
 }

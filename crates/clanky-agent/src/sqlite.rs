@@ -14,6 +14,7 @@ use crate::project::{Project, ProjectId, ProjectStore};
 use crate::sync::{self, table, Change, Clock, Op, Stamp};
 use crate::thread::{Decision, Thread, ThreadId, ThreadMessage, ThreadStore};
 use crate::usage::{PlanLimits, Usage, UsageFilter, UsageRecord, UsageStore};
+use clanky_core::chat::{SavedChat, SavedMessage};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -106,6 +107,20 @@ CREATE TABLE IF NOT EXISTS chat_lines (
     project_id INTEGER NOT NULL,
     data       TEXT    NOT NULL           -- project chat line as JSON
 );
+-- Conversations from the chat bubble (the chat history).
+CREATE TABLE IF NOT EXISTS chats (
+    id    INTEGER PRIMARY KEY,
+    owner TEXT    NOT NULL,
+    data  TEXT    NOT NULL                -- title, started, updated as JSON
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    seq     INTEGER PRIMARY KEY AUTOINCREMENT,
+    id      INTEGER NOT NULL UNIQUE,
+    chat_id INTEGER NOT NULL,
+    idx     INTEGER NOT NULL,             -- position in the conversation
+    data    TEXT    NOT NULL              -- author and text as JSON
+);
+CREATE INDEX IF NOT EXISTS chat_messages_chat ON chat_messages(chat_id, idx);
 CREATE TABLE IF NOT EXISTS shared_settings (
     id        INTEGER PRIMARY KEY,         -- sync::setting_record(namespace, key)
     namespace TEXT NOT NULL,
@@ -141,6 +156,9 @@ const ID_COLUMNS: &[(&str, &str)] = &[
     ("decisions", "thread_id"),
     ("chat_lines", "id"),
     ("chat_lines", "project_id"),
+    ("chats", "id"),
+    ("chat_messages", "id"),
+    ("chat_messages", "chat_id"),
     ("changes", "record"),
     ("stamps", "record"),
 ];
@@ -672,6 +690,30 @@ impl SqliteStore {
                     "INSERT INTO shared_settings (id, namespace, key, value) VALUES (?1, ?2, ?3, ?4) \
                      ON CONFLICT (id) DO UPDATE SET value = excluded.value",
                     params![id, ns, key, p["value"].to_string()],
+                )?;
+            }
+            (table::CHATS, Op::Put) => {
+                let Some(owner) = p["owner"].as_str() else {
+                    return Ok(false);
+                };
+                db.execute(
+                    "INSERT INTO chats (id, owner, data) VALUES (?1, ?2, ?3) \
+                     ON CONFLICT (id) DO UPDATE SET owner = excluded.owner, data = excluded.data",
+                    params![id, owner, p.to_string()],
+                )?;
+            }
+            (table::CHATS, Op::Delete) => {
+                db.execute("DELETE FROM chats WHERE id = ?1", params![id])?;
+                // Messages are append-only and go with their chat.
+                db.execute("DELETE FROM chat_messages WHERE chat_id = ?1", params![id])?;
+            }
+            (table::CHAT_MESSAGES, Op::Put) => {
+                let (Some(chat), Some(idx)) = (p["chat"].as_i64(), p["index"].as_i64()) else {
+                    return Ok(false);
+                };
+                db.execute(
+                    "INSERT OR IGNORE INTO chat_messages (id, chat_id, idx, data) VALUES (?1, ?2, ?3, ?4)",
+                    params![id, chat, idx, p.to_string()],
                 )?;
             }
             (table::THREADS, Op::Delete) => {
@@ -1264,6 +1306,166 @@ impl SqliteStore {
     }
 }
 
+/// The chat history of one person in the database; what the chat bubble keeps its
+/// conversations in.
+pub struct ChatHistoryStore {
+    db: std::sync::Arc<SqliteStore>,
+    owner: UserId,
+}
+
+impl ChatHistoryStore {
+    pub fn new(db: std::sync::Arc<SqliteStore>, owner: UserId) -> Self {
+        Self { db, owner }
+    }
+}
+
+impl clanky_core::chat::ChatArchive for ChatHistoryStore {
+    fn save_chat(&self, chat: &SavedChat) {
+        self.db.save_chat(&self.owner, chat);
+    }
+    fn chats(&self) -> Vec<SavedChat> {
+        self.db.chats_of(&self.owner, None)
+    }
+    fn chat(&self, id: u64) -> Option<SavedChat> {
+        self.db.chats_of(&self.owner, Some(id)).pop()
+    }
+    fn delete_chat(&self, id: u64) {
+        self.db.delete_chat(&self.owner, id);
+    }
+}
+
+impl SqliteStore {
+    /// Saves a conversation from the chat bubble: its title and times, and the messages
+    /// from `chat.offset` on that are not stored yet.
+    pub fn save_chat(&self, owner: &UserId, chat: &SavedChat) {
+        let db = self.db.lock().unwrap();
+        let id = chat.id as i64;
+        let stored_owner: Option<String> = db
+            .query_row("SELECT owner FROM chats WHERE id = ?1", params![id], |r| {
+                r.get(0)
+            })
+            .optional()
+            .ok()
+            .flatten();
+        if stored_owner.is_some_and(|o| o != owner.as_str()) {
+            return; // someone else's conversation
+        }
+        let header = json!({
+            "id": chat.id,
+            "owner": owner.as_str(),
+            "title": chat.title,
+            "started": chat.started,
+            "updated": chat.updated,
+        });
+        if db
+            .execute(
+                "INSERT INTO chats (id, owner, data) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (id) DO UPDATE SET data = excluded.data",
+                params![id, owner.as_str(), header.to_string()],
+            )
+            .is_err()
+        {
+            return;
+        }
+        self.record(&db, table::CHATS, chat.id, Op::Put, header);
+        let stored: usize = db
+            .query_row(
+                "SELECT COALESCE(MAX(idx) + 1, 0) FROM chat_messages WHERE chat_id = ?1",
+                params![id],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_or(0) as usize;
+        for (i, m) in chat.messages.iter().enumerate() {
+            let index = chat.offset + i;
+            if index < stored {
+                continue;
+            }
+            let message_id = sync::new_id();
+            let data = json!({
+                "chat": chat.id,
+                "index": index,
+                "author": m.author,
+                "text": m.text,
+            });
+            if db
+                .execute(
+                    "INSERT INTO chat_messages (id, chat_id, idx, data) VALUES (?1, ?2, ?3, ?4)",
+                    params![message_id as i64, id, index as i64, data.to_string()],
+                )
+                .is_ok()
+            {
+                self.record(&db, table::CHAT_MESSAGES, message_id, Op::Put, data);
+            }
+        }
+    }
+
+    /// The conversations of `owner` with all their messages; only `only` when given.
+    pub fn chats_of(&self, owner: &UserId, only: Option<u64>) -> Vec<SavedChat> {
+        let db = self.db.lock().unwrap();
+        let only = only.map(|id| id as i64);
+        let headers: Vec<Value> = {
+            let Ok(mut stmt) =
+                db.prepare("SELECT data FROM chats WHERE owner = ?1 AND (?2 IS NULL OR id = ?2)")
+            else {
+                return Vec::new();
+            };
+            let rows = stmt.query_map(params![owner.as_str(), only], |r| r.get::<_, String>(0));
+            let Ok(rows) = rows else { return Vec::new() };
+            rows.filter_map(Result::ok)
+                .filter_map(|d| serde_json::from_str(&d).ok())
+                .collect()
+        };
+        let mut messages: std::collections::HashMap<u64, Vec<SavedMessage>> =
+            std::collections::HashMap::new();
+        if let Ok(mut stmt) = db.prepare(
+            "SELECT m.chat_id, m.data FROM chat_messages m JOIN chats c ON c.id = m.chat_id \
+             WHERE c.owner = ?1 AND (?2 IS NULL OR c.id = ?2) ORDER BY m.chat_id, m.idx, m.seq",
+        ) {
+            if let Ok(rows) = stmt.query_map(params![owner.as_str(), only], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            }) {
+                for (chat, data) in rows.filter_map(Result::ok) {
+                    if let Ok(m) = serde_json::from_str::<SavedMessage>(&data) {
+                        messages.entry(chat as u64).or_default().push(m);
+                    }
+                }
+            }
+        }
+        headers
+            .into_iter()
+            .filter_map(|h| {
+                let id = h["id"].as_u64()?;
+                Some(SavedChat {
+                    id,
+                    title: h["title"].as_str().unwrap_or_default().to_string(),
+                    started: h["started"].as_u64().unwrap_or_default(),
+                    updated: h["updated"].as_u64().unwrap_or_default(),
+                    offset: 0,
+                    messages: messages.remove(&id).unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Deletes a conversation of `owner` here and on the other devices.
+    pub fn delete_chat(&self, owner: &UserId, id: u64) {
+        let db = self.db.lock().unwrap();
+        let removed = db
+            .execute(
+                "DELETE FROM chats WHERE id = ?1 AND owner = ?2",
+                params![id as i64, owner.as_str()],
+            )
+            .unwrap_or(0);
+        if removed > 0 {
+            let _ = db.execute(
+                "DELETE FROM chat_messages WHERE chat_id = ?1",
+                params![id as i64],
+            );
+            self.record(&db, table::CHATS, id, Op::Delete, Value::Null);
+        }
+    }
+}
+
 impl ThreadStore for SqliteStore {
     fn put_thread(&self, thread: &Thread) {
         let db = self.db.lock().unwrap();
@@ -1668,6 +1870,56 @@ mod tests {
         assert!(projects_b.get(&owner(), project.id).is_err());
         assert!(b.list(&scope_b, Scope::Project(project.id)).is_empty());
         assert!(ArtifactStore::get(&*b, art.id).is_none());
+    }
+
+    #[test]
+    fn chat_history_is_saved_incrementally_and_syncs() {
+        use clanky_core::chat::{Author, ChatArchive};
+        let msg = |author, t: &str| SavedMessage {
+            author,
+            text: t.into(),
+        };
+        let a = Arc::new(SqliteStore::in_memory().unwrap());
+        let b = SqliteStore::in_memory().unwrap();
+        let me = UserId::new("owner");
+        let history = ChatHistoryStore::new(a.clone(), me.clone());
+        let mut chat = SavedChat {
+            id: 42,
+            title: "Hi".into(),
+            started: 10,
+            updated: 10,
+            offset: 0,
+            messages: vec![msg(Author::You, "Hi"), msg(Author::Clanky, "Hello")],
+        };
+        history.save_chat(&chat);
+        chat.updated = 20;
+        chat.messages.push(msg(Author::You, "Again"));
+        history.save_chat(&chat);
+        // Only what's new is added, also when the oldest messages are no longer sent.
+        chat.offset = 2;
+        chat.messages = vec![msg(Author::You, "Again"), msg(Author::Clanky, "Yes")];
+        history.save_chat(&chat);
+
+        let saved = history.chat(42).unwrap();
+        assert_eq!(saved.updated, 20);
+        let texts: Vec<_> = saved.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["Hi", "Hello", "Again", "Yes"]);
+        assert!(a.chats_of(&UserId::new("someone"), None).is_empty());
+
+        for l in a.outbox() {
+            b.apply(&l.change).unwrap();
+        }
+        let synced = b.chats_of(&me, Some(42));
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].messages.len(), 4);
+
+        let pushed = a.last_seq();
+        history.delete_chat(42);
+        assert!(history.chats().is_empty());
+        for l in a.outbox().into_iter().filter(|l| l.seq > pushed) {
+            b.apply(&l.change).unwrap();
+        }
+        assert!(b.chats_of(&me, None).is_empty());
     }
 
     #[test]

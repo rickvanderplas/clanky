@@ -393,6 +393,11 @@ impl Hub {
                 .as_u64()
                 .and_then(|t| self.data.last_payload(table::THREADS, t))
                 .is_some_and(|t| in_project(t["project"].as_u64(), None)),
+            table::CHATS => p["owner"].as_str() == Some(who.user.as_str()),
+            table::CHAT_MESSAGES => p["chat"]
+                .as_u64()
+                .and_then(|c| self.data.last_payload(table::CHATS, c))
+                .is_some_and(|c| c["owner"].as_str() == Some(who.user.as_str())),
             table::SETTINGS => !write || who.role == Role::Owner,
             _ => false,
         }

@@ -270,6 +270,39 @@ header {
   color: var(--cream);
 }
 
+/* Two icon buttons side by side: a bit narrower than one alone. */
+.new-chat,
+.new-chat + .close {
+  width: 40px;
+}
+
+.fresh p {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.fresh .fresh-note {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fresh .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--copper-light);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.fresh .link:hover {
+  color: #f0bc98;
+}
+
 .log {
   position: relative;
   max-height: 240px;

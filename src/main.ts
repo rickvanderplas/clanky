@@ -15,7 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
 import { api, type Preferences } from "./bridge";
 import { Bubble } from "./chat";
-import { contextMenu, setMenuHost, type MenuEntry } from "./contextmenu";
+import { contextMenu, setMenuHost, shortcut, type MenuEntry } from "./contextmenu";
 
 /** Room under the bubble for its shadow. */
 const SHADOW_SPACE = 48;
@@ -233,6 +233,16 @@ async function boot() {
   const place = (placement: Preferences["placement"]) => prefs && void api.setPrefs({ ...prefs, placement }).then(applyPrefs);
   const spriteMenu = (): MenuEntry[] => [
     { label: bubble.isOpen && bubble.isChat ? "Close chat" : "Talk to Clanky", key: "Enter", run: () => (bubble.isOpen && bubble.isChat ? close() : open(nudging !== 0)) },
+    {
+      label: "New chat",
+      key: shortcut("Ctrl+N"),
+      run: async () => {
+        if (!bubble.isOpen || !bubble.isChat) await open();
+        bubble.newChat();
+      },
+    },
+    { label: "Chat history…", key: shortcut("Ctrl+H"), run: () => api.openHistory() },
+    "-",
     { label: "Open workspace", run: () => api.openWorkspace() },
     { label: "Open terminal", run: () => api.openTerminal() },
     "-",

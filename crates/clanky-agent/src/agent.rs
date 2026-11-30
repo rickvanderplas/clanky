@@ -286,6 +286,15 @@ impl Agent {
         self.session(&(user.clone(), conversation_id.to_string(), None))
     }
 
+    /// Starts a conversation outside any project from `messages`, e.g. one picked up
+    /// again from the chat history. Does nothing when the conversation already has messages.
+    pub fn seed(&self, user: &UserId, conversation_id: &str, messages: Vec<Message>) {
+        let key = (user.clone(), conversation_id.to_string(), None);
+        if self.session(&key).is_empty() && !messages.is_empty() {
+            self.store(key, messages);
+        }
+    }
+
     fn session(&self, key: &SessionKey) -> Vec<Message> {
         self.sessions
             .lock()

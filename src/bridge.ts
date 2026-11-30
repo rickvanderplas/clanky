@@ -49,6 +49,28 @@ export interface ChatMessage {
   text: string;
 }
 
+/** A line in the chat history list. */
+export interface ChatSummary {
+  id: number;
+  title: string;
+  /** Unix seconds. */
+  started: number;
+  updated: number;
+  preview: string;
+  count: number;
+  /** The conversation in the bubble right now. */
+  current: boolean;
+}
+
+/** A conversation from the chat history. */
+export interface SavedChat {
+  id: number;
+  title: string;
+  started: number;
+  updated: number;
+  messages: { author: "clanky" | "you"; text: string }[];
+}
+
 export interface ChatView {
   messages: ChatMessage[];
   suggestions: string[];
@@ -332,6 +354,15 @@ export const api = {
   chatView: () => invoke<ChatView>("chat_view"),
   chatSend: (text: string) => invoke<boolean>("chat_send", { text }),
   chatAcknowledge: () => invoke<void>("chat_acknowledge"),
+  /** Empties the bubble and starts over; the old conversation stays in the history. */
+  chatNew: () => invoke<void>("chat_new"),
+  chatHistory: (query = "") => invoke<ChatSummary[]>("chat_history", { query }),
+  chatSaved: (id: number) => invoke<SavedChat | null>("chat_saved", { id }),
+  chatDelete: (id: number) => invoke<void>("chat_delete", { id }),
+  /** Picks a conversation up again in the bubble and opens it. */
+  chatResume: (id: number) => invoke<void>("chat_resume", { id }),
+  openHistory: () => invoke<void>("history_open"),
+  onChatHistory: (cb: () => void): Promise<UnlistenFn> => listen("chat:history", () => cb()),
   onChatView: (cb: (view: ChatView) => void): Promise<UnlistenFn> =>
     listen<ChatView>("chat:view", (e) => cb(e.payload)),
   /** Clanky wants to talk: nudge, then open the bubble. */

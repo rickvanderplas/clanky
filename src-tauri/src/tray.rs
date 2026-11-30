@@ -34,6 +34,7 @@ fn chat(app: &AppHandle) -> Option<std::sync::Arc<ChatService>> {
 /// Clanky's tray menu. Right-clicking Clanky shows the same actions in-page.
 pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let talk = MenuItem::with_id(app, "talk", "Talk to Clanky", true, None::<&str>)?;
+    let history = MenuItem::with_id(app, "history", "Chat history", true, None::<&str>)?;
     let say = MenuItem::with_id(app, "say", "Make Clanky say something", true, None::<&str>)?;
     let workspace = MenuItem::with_id(app, "workspace", "Workspace", true, None::<&str>)?;
     let terminal = MenuItem::with_id(app, "terminal", "Terminal", true, None::<&str>)?;
@@ -43,6 +44,7 @@ pub fn menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         &[
             &talk,
+            &history,
             &say,
             &workspace,
             &terminal,
@@ -59,6 +61,16 @@ pub fn run(app: &AppHandle, id: &str) {
     match id {
         "talk" => {
             let _ = app.emit(CHAT_OPEN_EVENT, ());
+        }
+        "new_chat" => {
+            if let Some(chat) = chat(app) {
+                chat.new_chat();
+            }
+        }
+        "history" => {
+            if let Err(e) = crate::history_window::open(app) {
+                eprintln!("[clanky] could not open the chat history: {e}");
+            }
         }
         "say" => {
             if let Some(chat) = chat(app) {

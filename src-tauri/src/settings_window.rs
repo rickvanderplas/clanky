@@ -73,7 +73,40 @@ pub fn open_glass_window(
 pub(crate) fn apply_glass(win: &tauri::WebviewWindow) -> bool {
     // A light anthracite tint under the page's own (see tokens.css): the blurred desktop
     // shows through as liquid glass, still dark enough for cream text.
-    window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 120))).is_ok()
+    let ok = window_vibrancy::apply_acrylic(win, Some((40, 34, 31, 120))).is_ok();
+    if ok {
+        keep_glass_active(win);
+    }
+    ok
+}
+
+/// Windows 11 draws acrylic only while a window is active and falls back to a solid
+/// colour as soon as you click elsewhere. The window keeps telling DWM it is active, so
+/// the glass stays. The title bar is our own, so nothing else changes.
+#[cfg(target_os = "windows")]
+fn keep_glass_active(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_NCACTIVATE;
+
+    unsafe extern "system" fn proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        let wparam = if msg == WM_NCACTIVATE { 1 } else { wparam };
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    }
+
+    if let Ok(hwnd) = win.hwnd() {
+        let ok = unsafe { SetWindowSubclass(hwnd.0 as HWND, Some(proc), 1, 0) };
+        if ok == 0 {
+            eprintln!("[clanky] could not keep the glass active when the window is inactive");
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -242,6 +242,67 @@ async function boot() {
     render();
   };
 
+  const shortcutDefault = (await api.shortcut()).default;
+  let recording = false;
+  let shortcutError = "";
+
+  /** "Super+Alt+KeyC" as the keyboard shows it: "Win + Alt + C", or "Control + Option + C" on a Mac. */
+  const keyName = (part: string) =>
+    part === "Super" ? (info.os === "macos" ? "Cmd" : "Win")
+    : part === "Alt" && info.os === "macos" ? "Option"
+    : part.replace(/^(Key|Digit)/, "");
+  const shortcutText = (s: string) => s.split("+").map(keyName).join(" + ");
+
+  const setShortcut = async (shortcut: string | null) => {
+    try {
+      prefs = await api.setShortcut(shortcut);
+      shortcutError = "";
+    } catch (e) {
+      shortcutError = String(e);
+    }
+    render();
+  };
+
+  /** Records the next key combination; Escape cancels. Needs a modifier and one other key. */
+  const record = () => {
+    recording = true;
+    shortcutError = "";
+    render();
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return finish(undefined);
+      if (["Control", "Alt", "Shift", "Meta", "OS"].includes(e.key)) return;
+      const mods = [e.ctrlKey && "Control", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
+      if (!mods.length) {
+        shortcutError = "Hold Ctrl, Alt, Shift or the Windows/Cmd key as well.";
+        return render();
+      }
+      finish([...mods, e.code].join("+"));
+    };
+    const finish = (shortcut: string | undefined) => {
+      document.removeEventListener("keydown", onKey, true);
+      removeEventListener("blur", cancel);
+      recording = false;
+      if (shortcut === undefined) render();
+      else void setShortcut(shortcut);
+    };
+    const cancel = () => finish(undefined);
+    document.addEventListener("keydown", onKey, true);
+    addEventListener("blur", cancel);
+  };
+
+  function shortcutControl(): HTMLElement {
+    const current = prefs.overlay_shortcut ?? shortcutDefault;
+    const key = button(recording ? "Press keys…" : current ? shortcutText(current) : "Off", record, true);
+    key.classList.add("keycap");
+    key.setAttribute("aria-label", "Change shortcut");
+    const links: HTMLElement[] = [];
+    if (prefs.overlay_shortcut !== null) links.push(el("button", { type: "button", class: "link-btn", onclick: () => void setShortcut(null) }, "Default"));
+    if (current) links.push(el("button", { type: "button", class: "link-btn", onclick: () => void setShortcut("") }, "Turn off"));
+    return el("div", { class: "controls" }, key, ...links);
+  }
+
   const loginLabel = info.os === "windows" ? "Start with Windows" : info.os === "macos" ? "Open at login" : "Start when you sign in";
 
   function general(): HTMLElement[] {
@@ -252,8 +313,13 @@ async function boot() {
         row(loginLabel, "Clanky is there as soon as you sign in.", toggle(loginLabel, prefs.start_at_login, (on) => save({ start_at_login: on }))),
         row(
           "Show Clanky on desktop",
-          "Off, he keeps working from the tray and his windows. Bring him back from the tray menu.",
+          "Off, he keeps working from the tray and his windows. Bring him back from the tray menu or with the shortcut.",
           toggle("Show Clanky on desktop", prefs.show_on_desktop, (on) => save({ show_on_desktop: on })),
+        ),
+        row(
+          "Show or hide shortcut",
+          shortcutError || (recording ? "Press the new combination. Esc cancels." : "Works from any app. Click the keys to change them."),
+          shortcutControl(),
         ),
         row("Stay on top", "Clanky floats above other windows.", toggle("Stay on top", prefs.stay_on_top, (on) => save({ stay_on_top: on }))),
         row(

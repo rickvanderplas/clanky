@@ -37,6 +37,9 @@ pub struct Preferences {
     /// Show Clanky on the desktop. When off, he keeps running from the tray and his
     /// windows (workspace, chat history, terminal, settings).
     pub show_on_desktop: bool,
+    /// Global shortcut that shows or hides Clanky, such as `Super+Alt+C`. `None` is the
+    /// platform's default; an empty string turns it off.
+    pub overlay_shortcut: Option<String>,
     pub placement: Placement,
     /// Top centre of Clanky's window when `placement` is [`Placement::Free`].
     pub anchor: Option<Point>,
@@ -60,6 +63,7 @@ impl Default for Preferences {
             start_at_login: false,
             stay_on_top: true,
             show_on_desktop: true,
+            overlay_shortcut: None,
             placement: Placement::BottomRight,
             anchor: None,
             size: 100,
@@ -94,6 +98,9 @@ impl Preferences {
         {
             self.anchor = None;
         }
+        if let Some(s) = &mut self.overlay_shortcut {
+            *s = s.trim().to_string();
+        }
         if self.placement == Placement::Free && self.anchor.is_none() {
             self.placement = d.placement;
         }
@@ -125,7 +132,7 @@ pub struct PreferencesChanged {
 }
 
 /// Preferences that are the same on every device (ADR 0004). Placement, position,
-/// start at login, stay on top and show on desktop belong to the device.
+/// start at login, stay on top, show on desktop and the shortcut belong to the device.
 const SHARED: &[&str] = &[
     "size",
     "fps",

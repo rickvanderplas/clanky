@@ -5,7 +5,7 @@
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Avatar } from "./avatar";
-import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
+import { api, type AppInfo, type ConnectionsView, type LimitWindow, type ModuleStatus, type Preferences, type Profile, type ProviderChoice, type Status, type SyncDevice, type SyncView, type UsageReport, type UsageRow, type UsageTotals } from "./bridge";
 
 /** `claude --model` aliases; each picks the latest model of its kind. */
 const CLI_MODELS: [string, string][] = [["", "Default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
@@ -292,8 +292,31 @@ async function boot() {
     ];
   }
 
-  function chat(): HTMLElement[] {
+  let profile: Profile | null = null;
+  const saveProfile = async (change: Partial<Profile>) => {
+    profile = await api.setProfile(change);
+    void render();
+  };
+
+  function chat(p: Profile): HTMLElement[] {
     return [
+      el(
+        "div",
+        { class: "rows" },
+        row("Your name", "So Clanky knows who he is talking to.", textField("profile-name", p.name, "Your name", (name) => void saveProfile({ name })), "profile-name"),
+        row(
+          "Clanky calls you",
+          "A nickname or a title such as sir. Leave empty to use your name.",
+          textField("profile-address", p.address, p.name || "Your name", (address) => void saveProfile({ address })),
+          "profile-address",
+        ),
+        row(
+          "Form of address",
+          "Informal is je, du or tu. Formal is u, Sie or vous.",
+          segmented<Profile["formality"]>("Form of address", [["informal", "Informal"], ["formal", "Formal"]], p.formality, (formality) => void saveProfile({ formality })),
+        ),
+      ),
+      el("h2", { class: "group" }, "Bubble"),
       el(
         "div",
         { class: "rows" },
@@ -868,7 +891,7 @@ async function boot() {
     const body =
       section === "general" ? general()
       : section === "look" ? look()
-      : section === "chat" ? chat()
+      : section === "chat" ? chat(profile ?? (profile = await api.profile()))
       : section === "connections" ? connections(conn ?? (conn = await api.connections()))
       : section === "sync" ? syncSection(sync ?? (await loadSync(), sync!))
       : section === "usage" ? usage(usageReport ?? (usageReport = await api.usageReport(usageDays)))

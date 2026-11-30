@@ -1,7 +1,7 @@
 //! The agent loop: resolve the speaker, build their context, then alternate between the
 //! model and the tools until the model gives a final answer.
 
-use crate::identity::{Directory, Principal, Role, UserId};
+use crate::identity::{Directory, Formality, Principal, Role, User, UserId};
 use crate::memory::{MemoryStore, UserScope};
 use crate::message::{Message, ToolCall};
 use crate::policy::{Decision, Policy};
@@ -37,6 +37,42 @@ fn tone_for(role: Role) -> &'static str {
         Role::Child => "You are talking to a child: keep it simple and kind.",
         _ => "",
     }
+}
+
+/// Who Clanky is talking to and how to address them. Never hands the model a placeholder
+/// name: without a name, Clanky does without one.
+fn speaker_line(principal: &Principal, user: Option<&User>) -> String {
+    let who = match principal.role {
+        Role::Owner => "the owner of this Clanky",
+        Role::Member => "a member of the household",
+        Role::Child => "a child in the household",
+        Role::Guest => "a guest",
+    };
+    let name = user.map_or(principal.display_name.as_str(), |u| u.display_name.as_str());
+    let name = name.trim();
+    let mut line = if name.is_empty() {
+        format!(
+            "You are talking to {who}. You don't know their name; don't invent one or call \
+             them by their role."
+        )
+    } else {
+        format!("You are talking to {name}, {who}.")
+    };
+    let address = user.map_or("", |u| u.address.trim());
+    if !address.is_empty() {
+        line.push_str(&format!(" Address them as \"{address}\"."));
+    }
+    line.push_str(match user.map(|u| u.formality).unwrap_or_default() {
+        Formality::Informal => {
+            " Address them informally: je/jij in Dutch, du in German, tu in French, and \
+             the like in other languages."
+        }
+        Formality::Formal => {
+            " Address them formally: u in Dutch, Sie in German, vous in French, and the \
+             like in other languages."
+        }
+    });
+    line
 }
 
 #[derive(Debug, Clone)]
@@ -453,9 +489,10 @@ impl Agent {
             prompt.push_str(tone);
         }
         if principal.role != Role::Guest {
-            prompt.push_str(&format!(
-                "\n\nYou are talking to {} ({:?}).",
-                principal.display_name, principal.role
+            prompt.push_str("\n\n");
+            prompt.push_str(&speaker_line(
+                principal,
+                self.directory.user(&principal.user).as_ref(),
             ));
         }
         if let Some(p) = project {
@@ -527,7 +564,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{Assurance, IdentityLink, User};
+    use crate::identity::{Assurance, IdentityLink};
     use crate::memory::{InMemoryStore, RememberTool};
     use crate::provider::{MockProvider, ModelResponse};
     use serde_json::json;
@@ -565,6 +602,8 @@ mod tests {
                 display_name: "Sam".into(),
                 role: Role::Owner,
                 local_only: false,
+                address: String::new(),
+                formality: Formality::Informal,
             },
             &["desktop"],
         ));
@@ -573,6 +612,8 @@ mod tests {
             display_name: "Kim".into(),
             role: Role::Child,
             local_only: true,
+            address: String::new(),
+            formality: Formality::Informal,
         });
         directory
             .link(IdentityLink {
@@ -903,5 +944,40 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err, AgentError::Project(ProjectError::NotFound));
+    }
+
+    #[test]
+    fn speaker_line_never_uses_a_placeholder_name() {
+        let mut owner = User {
+            id: UserId::new("owner"),
+            display_name: String::new(),
+            role: Role::Owner,
+            local_only: false,
+            address: String::new(),
+            formality: Formality::Informal,
+        };
+        let principal = Principal {
+            user: owner.id.clone(),
+            role: Role::Owner,
+            assurance: Assurance::Verified,
+            display_name: String::new(),
+        };
+        let line = speaker_line(&principal, Some(&owner));
+        assert!(line.contains("don't know their name"), "{line}");
+        assert!(line.contains("je/jij"), "{line}");
+        assert!(!line.contains("Owner"), "{line}");
+
+        owner.display_name = "Rick".into();
+        owner.address = "sir".into();
+        owner.formality = Formality::Formal;
+        let line = speaker_line(&principal, Some(&owner));
+        assert!(
+            line.starts_with("You are talking to Rick, the owner"),
+            "{line}"
+        );
+        assert!(
+            line.contains("\"sir\"") && line.contains("u in Dutch"),
+            "{line}"
+        );
     }
 }

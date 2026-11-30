@@ -16,6 +16,7 @@ pub mod memory;
 pub mod message;
 pub mod module;
 pub mod policy;
+pub mod profile;
 pub mod project;
 pub mod provider;
 pub mod sqlite;
@@ -27,11 +28,12 @@ pub mod usage;
 pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
 pub use connections::{ConnectionsService, ConnectionsUpdate, ConnectionsView};
-pub use identity::{Assurance, Directory, Principal, Role, User, UserId};
+pub use identity::{Assurance, Directory, Formality, Principal, Role, User, UserId};
 pub use memory::{InMemoryStore, Memory, MemoryStore, Origin, Scope, UserScope};
 pub use message::{Message, ToolCall};
 pub use module::{AgentModule, ProjectChat, ProjectChatLine};
 pub use policy::{Decision, Policy};
+pub use profile::{Profile, ProfileService, ProfileUpdate};
 pub use project::{
     InMemoryProjects, Project, ProjectContext, ProjectError, ProjectId, ProjectRole,
     ProjectService, ProjectUpdate, Source,

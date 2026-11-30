@@ -14,14 +14,17 @@
 //! | `claude_cli_path` | `claude` | Claude Code executable for the `claude-cli` provider |
 //! | `claude_cli_model` | empty | `--model` for Claude Code: an alias such as `opus` or a full model id |
 //! | `claude_cli_effort` | empty | `--effort` for Claude Code: `low` to `max`; empty uses the CLI default |
-//! | `owner_name` | `Owner` | How Clanky addresses the owner |
+//! | `owner_name` | empty | The owner's name; empty means Clanky doesn't know it |
+//! | `owner_address` | empty | What Clanky calls the owner, e.g. a nickname or "sir"; empty uses the name |
+//! | `owner_formality` | `informal` | `informal` (je, du, tu) or `formal` (u, Sie, vous) |
 //! | `persona` | butler, see [`crate::agent::PERSONA`] | Clanky's character (kept short on purpose) |
 
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::artifact::{self, ArtifactService, ArtifactStore, InMemoryArtifacts};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
-use crate::identity::{Directory, Principal, Role, User, UserId};
+use crate::identity::{Directory, Principal, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
+use crate::profile::{self, ProfileService};
 use crate::project::ProjectId;
 use crate::project::{InMemoryProjects, ProjectService, ProjectStore};
 use crate::provider::anthropic::AnthropicConfig;
@@ -52,6 +55,8 @@ const SHARED_SETTINGS: &[&str] = &[
     "claude_cli_model",
     "claude_cli_effort",
     "owner_name",
+    "owner_address",
+    "owner_formality",
     "persona",
     "threads_per_project",
     "threads_total",
@@ -647,16 +652,11 @@ impl Module for AgentModule {
 
     fn setup(&mut self, ctx: &Context) -> Result<(), ModuleError> {
         ctx.settings.share(SHARED_SETTINGS);
-        let owner_name: String = ctx.settings.get("owner_name", "Owner".to_string());
         let directory = Arc::new(Directory::with_owner(
-            User {
-                id: UserId::new("owner"),
-                display_name: owner_name,
-                role: Role::Owner,
-                local_only: false,
-            },
+            profile::owner(&ctx.settings),
             LOCAL_CHANNELS,
         ));
+        let profiles = ProfileService::new(ctx.settings.clone(), directory.clone());
         let (memory, project_store, artifact_store, usage_store, thread_store, database) =
             self.stores();
         // The database itself, for sync (ADR 0004).
@@ -757,6 +757,7 @@ impl Module for AgentModule {
 
         ctx.provide(self.tools.clone())?;
         ctx.provide(directory)?;
+        ctx.provide(Arc::new(profiles))?;
         ctx.provide(projects)?;
         ctx.provide(artifacts)?;
         ctx.provide(threads)?;
@@ -773,6 +774,7 @@ impl Module for AgentModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::{Formality, Role, User};
     use clanky_core::MemoryStore as SettingsMemory;
 
     fn settings(pairs: &[(&str, &str)]) -> Settings {
@@ -839,6 +841,8 @@ mod tests {
                 display_name: "Sam".into(),
                 role: Role::Owner,
                 local_only: false,
+                address: String::new(),
+                formality: Formality::Informal,
             },
             LOCAL_CHANNELS,
         ));

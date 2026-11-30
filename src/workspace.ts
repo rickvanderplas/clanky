@@ -20,6 +20,7 @@ import {
   type TestRun,
 } from "./bridge";
 import { renderMarkdown } from "./markdown";
+import { isAppName } from "./bridge";
 
 const STATE_LABEL: Record<TaskState, string> = {
   starting: "Starting",
@@ -221,7 +222,8 @@ function render(): void {
 
 function renderTitle(): void {
   const project = page.overview.projects.find((p) => p.id === page.project);
-  $(".title-project").textContent = project?.name ?? "";
+  // The stylised "Clanky" already leads the title bar; a project called Clanky isn't repeated.
+  $(".title-project").textContent = project && !isAppName(project.name) ? project.name : "";
   const branch = currentTask()?.branch;
   $(".title-branch").hidden = !branch;
   $(".branch-name").textContent = branch ?? "";

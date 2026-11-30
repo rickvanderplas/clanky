@@ -18,6 +18,7 @@ import {
   type ThreadState,
   type ThreadView,
 } from "./bridge";
+import { isAppName } from "./bridge";
 
 type View =
   | { kind: "project" }
@@ -982,7 +983,8 @@ async function boot() {
   // --- Drawing ---
 
   function setTitle(section: string) {
-    titlePage.textContent = current ? current.name : "Projects";
+    // The stylised "Clanky" already leads the title bar; a project called Clanky isn't repeated.
+    titlePage.textContent = !current ? "Projects" : isAppName(current.name) ? "" : current.name;
     titleSub.textContent = section;
   }
 

@@ -5,13 +5,16 @@
  * The steam and the cog are drawn as pixel art at the sprite's own pixel size, with dark
  * outlines like the sprites, and dissolve with an ordered dither instead of fading. Clanky
  * himself is only moved and scaled (squash and stretch); his frames are never blended.
+ *
+ * Like his sprite loops, this is character animation and plays even when the system asks
+ * for reduced motion. Windows reports reduced motion whenever "Animation effects" is off,
+ * and a plain fade there made it look as if the animation was missing.
  */
 
 /** Length of the exit, in ms. */
 export const OUT_MS = 560;
 /** Length of the entrance, in ms. */
 export const IN_MS = 620;
-const FADE_MS = 150;
 
 type Kind = "in" | "out";
 
@@ -135,18 +138,17 @@ export class Appearance {
    * Plays the entrance or the exit. Resolves `true` once it has finished, `false` when
    * another one took over first.
    */
-  play(kind: Kind, reducedMotion: boolean): Promise<boolean> {
+  play(kind: Kind): Promise<boolean> {
     this.stop(false);
     this.gone = kind === "out";
     this.stage.classList.toggle("gone", this.gone);
-    const length = reducedMotion ? FADE_MS : kind === "out" ? OUT_MS : IN_MS;
+    const length = kind === "out" ? OUT_MS : IN_MS;
     const started = performance.now();
     return new Promise((resolve) => {
       this.finish = resolve;
       const frame = () => {
         const t = Math.min(length, performance.now() - started);
-        if (reducedMotion) this.fade(kind, t / length);
-        else this.draw(kind, t);
+        this.draw(kind, t);
         if (t < length) this.raf = requestAnimationFrame(frame);
         else this.stop(true);
       };
@@ -164,11 +166,6 @@ export class Appearance {
     const finish = this.finish;
     this.finish = undefined;
     finish?.(done);
-  }
-
-  private fade(kind: Kind, p: number) {
-    this.avatar.style.transform = "";
-    this.avatar.style.opacity = String(kind === "out" ? 1 - p : p);
   }
 
   private draw(kind: Kind, t: number) {

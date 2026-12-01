@@ -288,8 +288,8 @@ async function boot() {
   // window waits for him to vanish into one before it goes.
   await api.onOverlayVisibility(async ({ visible, generation }) => {
     if (visible) {
-      if (appearance.isGone) await appearance.play("in", reducedMotion());
-    } else if (await appearance.play("out", reducedMotion())) {
+      if (appearance.isGone) await appearance.play("in");
+    } else if (await appearance.play("out")) {
       await api.overlayHidden(generation).catch(() => {});
     }
   });

@@ -891,7 +891,7 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     return el(
       "section",
       { class: "decision msg-in", ariaLabel: d.question },
-      el("span", { class: "note" }, `${d.thread_title} needs you`),
+      el("span", { class: "note" }, d.thread === null ? "Clanky asks" : `${d.thread_title} needs you`),
       el("h2", {}, d.question),
       options,
       d.reason && el("span", { class: "note" }, `Why the recommendation: ${d.reason}`),

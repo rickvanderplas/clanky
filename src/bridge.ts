@@ -560,7 +560,8 @@ export interface ProjectSettings {
 
 export interface DecisionView {
   id: number;
-  thread: number;
+  /** null when Clanky asks in the project chat himself. */
+  thread: number | null;
   thread_title: string;
   question: string;
   /** [label, consequence] */

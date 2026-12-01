@@ -8,7 +8,7 @@
  */
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Avatar } from "./avatar";
-import { contextMenu, copyText, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
+import { contextMenu, copyText, openMenu, selectionIn, shortcut, type MenuEntry } from "./contextmenu";
 import { renderMarkdown } from "./markdown";
 import {
   api,
@@ -20,7 +20,9 @@ import {
   type ProjectSummary,
   type SourceKind,
   type ProjectView,
+  type StepState,
   type ThreadState,
+  type ThreadSummary,
   type ThreadView,
 } from "./bridge";
 import { isAppName } from "./bridge";
@@ -146,6 +148,37 @@ function stateTag(state: ThreadState): HTMLElement {
   return el("span", { class: `st st-${state}` }, STATE_LABEL[state]);
 }
 
+const GEAR = '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>';
+const STEP_ICON: Record<StepState, [string, string]> = {
+  done: ["Done", '<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.2"/>'],
+  now: ["In progress", GEAR],
+  todo: ["Not started", '<circle cx="12" cy="12" r="7"/>'],
+};
+
+/** A small stroke icon from one of the fixed shapes above. */
+function glyph(shape: string, cls: string, label?: string): HTMLElement {
+  const span = el("span", { class: `glyph ${cls}` });
+  span.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${shape}</svg>`;
+  const svg = span.firstElementChild!;
+  if (label) {
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", label);
+  } else svg.setAttribute("aria-hidden", "true");
+  return span;
+}
+
+/** How the threads list groups threads, in this order. */
+const THREAD_GROUPS: [string, ThreadState[]][] = [
+  ["Needs you", ["blocked"]],
+  ["Working", ["working", "queued"]],
+  ["Review ready", ["review_ready"]],
+  ["Ended", ["done", "failed", "stopped"]],
+];
+
+function progressText(t: ThreadSummary): string {
+  return t.steps_total > 0 ? `${t.steps_done} of ${t.steps_total} steps` : t.runner;
+}
+
 function sectionHead(id: string, title: string, note?: string): HTMLElement {
   return el("div", { class: "section-head" }, el("h2", { class: "section", id }, title), note && el("span", { class: "note" }, note));
 }
@@ -252,6 +285,31 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     }
   });
 
+  // The thread page's composer and rename field outlive the redraws, like the chat's.
+  let threadDraftFor: number | undefined;
+  const threadComposer = el("textarea", { rows: 2, placeholder: "Message this thread", id: "thread-composer" });
+  let renaming: number | undefined;
+  const renameField = el("input", { type: "text", class: "rename", id: "thread-rename" });
+  renameField.setAttribute("aria-label", "Thread title");
+  let threadSending = false;
+  threadComposer.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void sendThread();
+    }
+  });
+  renameField.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      void saveRename();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      renaming = undefined;
+      void render();
+    }
+  });
+
   const chatSprite = new Avatar();
 
   async function loadProjects() {
@@ -295,6 +353,7 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       ...(p.can_write
         ? [
             "-" as const,
+            { label: "Rename", run: () => startRename(t) },
             {
               label: "Stop",
               disabled: !running,
@@ -339,26 +398,63 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       back(),
       el("div", { class: "slots" }, slots, el("span", {}, label)),
       chat,
-      p.threads.length > 0 &&
-        el(
+      ...THREAD_GROUPS.map(([name, states]) => {
+        const list = p.threads.filter((t) => states.includes(t.state));
+        if (list.length === 0) return null;
+        return el(
           "div",
           { class: "nav-group" },
-          el("h2", {}, "Threads"),
-          ...p.threads.map((t) => {
+          el("h2", {}, name),
+          ...list.map((t) => {
             const b = el(
               "button",
               { type: "button", class: "item thread" },
               el("span", { class: "item-title" }, t.title),
               stateTag(t.state),
-              el("span", { class: "item-meta" }, `${t.runner}, ${ago(t.updated)}`),
+              el("span", { class: "item-meta" }, `${progressText(t)}, ${ago(t.updated)}`),
             );
             if (view.kind === "thread" && view.id === t.id) b.setAttribute("aria-current", "page");
             b.addEventListener("click", () => void go({ kind: "thread", id: t.id }));
             contextMenu(b, () => threadMenu(p, t));
             return b;
           }),
-        ),
+        );
+      }),
     ];
+  }
+
+  function startRename(t: { id: number; title: string }) {
+    renaming = t.id;
+    renameField.value = t.title;
+    void go({ kind: "thread", id: t.id }).then(() => {
+      renameField.focus();
+      renameField.select();
+    });
+  }
+
+  async function saveRename() {
+    const id = renaming;
+    const title = renameField.value.trim();
+    renaming = undefined;
+    if (id !== undefined && title) await api.renameThread(id, title).catch((e) => (error = String(e)));
+    await refresh();
+  }
+
+  async function sendThread() {
+    const id = threadDraftFor;
+    const text = threadComposer.value.trim();
+    if (id === undefined || !text || threadSending) return;
+    threadSending = true;
+    threadComposer.value = "";
+    try {
+      await api.sendToThread(id, text);
+    } catch (e) {
+      error = String(e);
+      threadComposer.value = text;
+    }
+    threadSending = false;
+    await refresh();
+    threadComposer.focus();
   }
 
   function artifactNav(p: ProjectView, a: ArtifactView): Child[] {
@@ -907,8 +1003,52 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     composer.focus();
   }
 
+  function threadLine(h: ThreadView["history"][number], i: number): HTMLElement {
+    let node: HTMLElement;
+    if (h.who === "you") node = el("div", { class: "from-you" }, h.text);
+    else if (h.who === "clanky")
+      node = el(
+        "div",
+        { class: "from-chat" },
+        el("span", { class: "note" }, i === 0 ? "From the project chat" : "Note from Clanky"),
+        renderMarkdown(h.text),
+      );
+    else node = renderMarkdown(h.text);
+    if (h.at > 0) node.title = new Date(h.at * 1000).toLocaleString();
+    const copy: MenuEntry = { label: "Copy", key: shortcut("Ctrl+C"), run: () => copyText(selectionIn(node) || h.text) };
+    contextMenu(node, () => [copy]);
+    return node;
+  }
+
+  function progressPanel(t: ThreadView): HTMLElement {
+    const done = t.steps.filter((s) => s.state === "done").length;
+    const bar = el("div", { class: "progress-bar", ariaHidden: "true" }, el("span", { style: `width:${t.steps.length ? Math.round((done / t.steps.length) * 100) : 0}%` }));
+    return el(
+      "aside",
+      { class: "thread-side", ariaLabel: "Progress" },
+      el(
+        "section",
+        { class: "progress" },
+        el("div", { class: "progress-head" }, el("h2", {}, "Progress"), t.steps.length > 0 && el("span", { class: "note" }, `${done} of ${t.steps.length}`)),
+        t.steps.length > 0 && bar,
+        t.steps.length === 0
+          ? el("p", { class: "note" }, "The thread shows its checklist here once it starts.")
+          : el(
+              "ol",
+              { class: "steps" },
+              ...t.steps.map((s) => el("li", { class: `step step-${s.state}` }, glyph(STEP_ICON[s.state][1], s.state === "now" ? "spin" : "", STEP_ICON[s.state][0]), el("span", {}, s.text))),
+            ),
+      ),
+    );
+  }
+
   function threadPane(p: ProjectView, t: ThreadView): HTMLElement {
     const decision = p.decisions.find((d) => d.thread === t.id);
+    if (threadDraftFor !== t.id) {
+      threadDraftFor = t.id;
+      threadComposer.value = "";
+    }
+    if (renaming !== undefined && renaming !== t.id) renaming = undefined;
     const nudge = (text: string) => async () => {
       await api.sendToThread(t.id, text).catch((e) => (error = String(e)));
       await refresh();
@@ -928,42 +1068,72 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
         );
       if (t.state === "stopped" || t.state === "failed") actions.append(button("Resume", nudge("Resume where you left off.")));
       if (t.state === "done") actions.append(button("Reopen", nudge("Reopen this thread and continue."), "btn quiet"));
+      const more = el("button", { type: "button", class: "btn quiet icon", ariaLabel: "More thread actions", ariaHasPopup: "menu" });
+      more.innerHTML = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
+      more.addEventListener("click", () => {
+        const r = more.getBoundingClientRect();
+        openMenu(
+          [
+            { label: "Rename", run: () => startRename(t) },
+            { label: "Copy title", run: () => copyText(t.title) },
+          ],
+          r.right - 200,
+          r.bottom + 4,
+          { returnTo: more, label: "Thread actions" },
+        );
+      });
+      actions.append(more);
     }
-    const chatLink = el("a", { href: "#" }, "Answer it in the project chat");
-    chatLink.addEventListener("click", (e) => {
-      e.preventDefault();
-      void go({ kind: "chat" });
-    });
+    const title =
+      renaming === t.id
+        ? renameField
+        : el("h1", {}, t.title);
+    const working = t.steps.find((s) => s.state === "now");
+    const items: Child[] = t.history.map((h, i) => threadLine(h, i));
+    if (t.history.length === 0) items.push(el("p", { class: "note" }, "Nothing has happened in this thread yet."));
+    if (decision) items.push(decisionCard(decision));
+    if (t.state === "working" || t.state === "queued")
+      items.push(
+        el(
+          "p",
+          { class: "working-line", role: "status" },
+          glyph(GEAR, "spin"),
+          t.state === "queued" ? "Waiting for a free slot" : working ? `Working: ${working.text}` : "Working",
+        ),
+      );
+    const sendButton = button("Send", () => void sendThread());
+    sendButton.disabled = threadSending || !p.can_write;
+    threadComposer.disabled = !p.can_write;
     return el(
       "div",
-      { class: "pane" },
+      { class: "pane thread-pane" },
       el(
         "div",
         { class: "pane-head thread-head" },
         el(
           "div",
           { class: "grow" },
-          el("div", { class: "thread-title" }, el("h1", {}, t.title), stateTag(t.state)),
-          el(
-            "dl",
-            { class: "facts" },
-            el("dt", {}, "Runner"),
-            el("dd", {}, t.runner),
-            el("dt", {}, "Last activity"),
-            el("dd", {}, ago(t.updated)),
-          ),
+          el("div", { class: "thread-title" }, title, stateTag(t.state)),
+          el("span", { class: "note" }, `${t.runner}. Last activity ${ago(t.updated)}.`),
         ),
         actions,
       ),
       el(
         "div",
-        { class: "thread-body" },
-        t.history.length === 0
-          ? el("p", { class: "note" }, "Nothing has happened in this thread yet.")
-          : el("ol", { class: "history" }, ...t.history.map((h) => el("li", {}, el("strong", {}, h.who), " ", h.text))),
-        decision && el("p", {}, "This thread waits for one decision. ", chatLink, ", or here:"),
-        decision && el("p", { style: "font-weight:600" }, decision.question),
-        decision && decisionCard(decision, true),
+        { class: "thread-split" },
+        el(
+          "div",
+          { class: "thread-main" },
+          el("div", { class: "chat-scroll" }, el("div", { class: "chat-lines", role: "log" }, ...items)),
+          el(
+            "div",
+            { class: "composer" },
+            el("label", { class: "sr-only", htmlFor: "thread-composer" }, "Message this thread"),
+            threadComposer,
+            sendButton,
+          ),
+        ),
+        progressPanel(t),
       ),
     );
   }
@@ -1617,7 +1787,9 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
         return draw();
       }
       setTitle(t.title);
+      const focused = document.activeElement;
       put(threadsNav(p), threadPane(p, t));
+      if (focused === threadComposer || focused === renameField) (focused as HTMLElement).focus();
     }
     poll = window.setInterval(() => void refresh(), POLL_MS);
   }

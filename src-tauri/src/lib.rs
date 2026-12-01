@@ -225,6 +225,7 @@ pub fn run() {
             projects::thread_view,
             projects::thread_stop,
             projects::thread_send,
+            projects::thread_rename,
             projects::decision_answer,
             projects::project_chat_lines,
             projects::project_chat_send,

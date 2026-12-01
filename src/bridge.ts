@@ -450,6 +450,7 @@ export const api = {
   thread: (id: number) => invoke<ThreadView>("thread_view", { id }),
   stopThread: (id: number) => invoke<void>("thread_stop", { id }),
   sendToThread: (id: number, text: string) => invoke<void>("thread_send", { id, text }),
+  renameThread: (id: number, title: string) => invoke<void>("thread_rename", { id, title }),
   answerDecision: (id: number, option: number) => invoke<void>("decision_answer", { id, option }),
   projectChat: (id: number) => invoke<ProjectChatLine[]>("project_chat_lines", { id }),
   sendProjectChat: (id: number, text: string) => invoke<string>("project_chat_send", { id, text }),
@@ -508,6 +509,19 @@ export interface ProjectSummary {
 
 export type ThreadState = "queued" | "working" | "blocked" | "review_ready" | "done" | "failed" | "stopped";
 
+export interface ThreadSummary {
+  id: number;
+  title: string;
+  state: ThreadState;
+  runner: string;
+  updated: number;
+  /** Checklist lines done and in total; 0 of 0 when the thread keeps none. */
+  steps_done: number;
+  steps_total: number;
+}
+
+export type StepState = "todo" | "now" | "done";
+
 export interface ProjectView {
   id: number;
   name: string;
@@ -519,7 +533,7 @@ export interface ProjectView {
   sources: { kind: string; name: string; path: string }[];
   memory: { id: number; text: string; origin: "clanky" | "coding_run" | "person"; created: number }[];
   artifacts: { id: number; title: string; kind: string; versions: number }[];
-  threads: { id: number; title: string; state: ThreadState; runner: string; updated: number }[];
+  threads: ThreadSummary[];
   decisions: DecisionView[];
   working: number;
   queued: number;
@@ -580,7 +594,9 @@ export interface ThreadView {
   state: ThreadState;
   runner: string;
   updated: number;
-  history: { who: string; text: string }[];
+  /** `clanky` is a note from the project chat. `at` is Unix seconds, 0 when unknown. */
+  history: { who: "you" | "clanky" | "thread"; text: string; at: number }[];
+  steps: { text: string; state: StepState }[];
 }
 
 export interface ProjectChatLine {

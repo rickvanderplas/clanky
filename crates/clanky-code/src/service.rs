@@ -1156,4 +1156,62 @@ mod tests {
         assert!(title.ends_with('…'));
         assert_eq!(pull_request_body("Do it", None), "## Request\n\nDo it\n");
     }
+
+    #[test]
+    fn a_coding_thread_asks_for_permission_and_ends_ready_for_review() {
+        use crate::thread_runner::CodingRunner;
+        use clanky_agent::thread::{Runner, ThreadManager};
+        use clanky_agent::{InMemoryStore, Limits, ProjectService, ThreadState};
+
+        let (svc, owner, template) = setup();
+        let projects = Arc::new(ProjectService::new(
+            Arc::new(clanky_agent::project::InMemoryProjects::new()),
+            Arc::new(InMemoryStore::new()),
+        ));
+        let project = projects.create(&owner, "Clanky").unwrap().id;
+        projects
+            .add_source(&owner, project, template.sources[0].clone())
+            .unwrap();
+        let threads = ThreadManager::new(projects.clone(), Limits::default());
+        threads.set_runner(
+            "coding",
+            Arc::new(CodingRunner::new(svc.clone(), projects, &threads)),
+        );
+        let wait = |state: ThreadState| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let t = threads.list(&owner, project).pop().unwrap();
+                if t.state == state {
+                    return t;
+                }
+                assert!(Instant::now() < deadline, "stuck in {:?}", t.state);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let t = threads
+            .spawn(
+                &owner,
+                project,
+                "Add a file",
+                "Add a file",
+                Runner::Coding {
+                    backend: "fake".into(),
+                },
+            )
+            .unwrap();
+
+        // The agent's permission request becomes a decision card.
+        wait(ThreadState::Blocked);
+        let card = threads.open_decisions(&owner, project).pop().unwrap();
+        assert_eq!(card.thread, Some(t.id));
+        assert!(card.question.ends_with("Bash: ls"));
+        threads.answer(&owner, card.id, 0).unwrap();
+
+        // Then it finishes and waits for review on its own branch.
+        let done = wait(ThreadState::ReviewReady);
+        let reply = done.result.unwrap();
+        assert!(reply.contains("feat/task-"), "{reply}");
+        let task = svc.list(&owner).pop().unwrap();
+        assert_eq!(task.state, TaskState::Review);
+    }
 }

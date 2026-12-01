@@ -10,10 +10,12 @@ use crate::backend::CodingBackend;
 use crate::claude::{ClaudeCodeBackend, ClaudeCodeConfig};
 use crate::mcp::{ChatBridge, McpHandler, McpServer};
 use crate::service::CodeService;
+use crate::thread_runner::CodingRunner;
 use crate::tools::{CancelTool, StatusTool, TaskTool};
 use clanky_agent::module::find_program;
 use clanky_agent::provider::claude_cli::{ClaudeCliConfig, ClaudeCliProvider};
 use clanky_agent::{Policy, ToolBridges, ToolRegistry};
+use clanky_agent::{ProjectService, ThreadManager};
 use clanky_core::{Context, Module, ModuleError};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -89,6 +91,16 @@ impl Module for CodeModule {
             }
         }
 
+        // Project threads can run on a coding agent.
+        if let (Some(threads), Some(projects)) = (
+            ctx.services.get::<ThreadManager>(),
+            ctx.services.get::<ProjectService>(),
+        ) {
+            threads.set_runner(
+                "coding",
+                Arc::new(CodingRunner::new(svc.clone(), projects, &threads)),
+            );
+        }
         tools.register(ctx.id, TaskTool::new(svc.clone()))?;
         tools.register(ctx.id, StatusTool::new(svc.clone()))?;
         tools.register(ctx.id, CancelTool::new(svc.clone()))?;

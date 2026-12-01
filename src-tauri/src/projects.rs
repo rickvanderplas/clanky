@@ -150,7 +150,13 @@ fn kind_label(kind: &ArtifactKind) -> String {
 fn runner_label(t: &Thread) -> String {
     match &t.runner {
         clanky_agent::Runner::Clanky => "Clanky".into(),
-        clanky_agent::Runner::Coding { backend } => backend.clone(),
+        clanky_agent::Runner::Coding { backend } => match backend.as_str() {
+            "" => "Coding agent in a worktree".into(),
+            "claude-code" => "Claude Code in a worktree".into(),
+            "codex" => "Codex in a worktree".into(),
+            "goose" => "goose in a worktree".into(),
+            other => format!("{other} in a worktree"),
+        },
     }
 }
 

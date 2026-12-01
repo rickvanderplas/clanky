@@ -18,6 +18,7 @@ pub mod module;
 pub mod permission;
 pub mod service;
 pub mod summary;
+pub mod thread_runner;
 pub mod tools;
 pub mod worktree;
 

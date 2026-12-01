@@ -221,6 +221,7 @@ pub fn run() {
             projects::artifact_view,
             projects::artifact_restore,
             projects::artifact_set_network,
+            projects::library_upload,
             projects::thread_view,
             projects::thread_stop,
             projects::thread_send,

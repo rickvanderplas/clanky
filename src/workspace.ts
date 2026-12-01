@@ -1,6 +1,6 @@
 /**
  * The workspace: one window for every project. The project switcher sits at the top of
- * the side column; each project has the same tabs: Overview, Chat, Code, Artifacts and
+ * the side column; each project has the same tabs: Overview, Chat, Code, Library and
  * Settings. The project views live in `projects.ts`, the Code tab in `code.ts`; this file
  * owns the window, the switcher and the tabs.
  */
@@ -17,7 +17,7 @@ const TABS: [Tab, string][] = [
   ["overview", "Overview"],
   ["chat", "Chat"],
   ["code", "Code"],
-  ["artifacts", "Artifacts"],
+  ["artifacts", "Library"],
   ["settings", "Settings"],
 ];
 

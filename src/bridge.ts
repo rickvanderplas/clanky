@@ -442,6 +442,8 @@ export const api = {
   artifact: (id: number, version?: number) => invoke<ArtifactView>("artifact_view", { id, version }),
   restoreArtifact: (id: number, version: number) => invoke<number>("artifact_restore", { id, version }),
   setArtifactNetwork: (id: number, on: boolean) => invoke<void>("artifact_set_network", { id, on }),
+  /** Adds a file to the project library. `data` is base64. Returns the new item's id. */
+  uploadToLibrary: (id: number, name: string, data: string) => invoke<number>("library_upload", { id, name, data }),
   thread: (id: number) => invoke<ThreadView>("thread_view", { id }),
   stopThread: (id: number) => invoke<void>("thread_stop", { id }),
   sendToThread: (id: number, text: string) => invoke<void>("thread_send", { id, text }),
@@ -527,7 +529,8 @@ export interface ProjectView {
   can_manage: boolean;
   sources: { kind: string; name: string; path: string }[];
   memory: { id: number; text: string; origin: "clanky" | "coding_run" | "person"; created: number }[];
-  artifacts: { id: number; title: string; kind: string; versions: number }[];
+  /** `group` is "artifact", "file" (written by Clanky or a thread) or "upload". */
+  artifacts: { id: number; title: string; kind: string; versions: number; group: LibraryGroup; from: string }[];
   threads: ThreadSummary[];
   decisions: DecisionView[];
   working: number;
@@ -570,11 +573,15 @@ export interface DecisionView {
   reason: string;
 }
 
+export type LibraryGroup = "artifact" | "file" | "upload";
+
 export interface ArtifactView {
   id: number;
   title: string;
   kind: string;
-  render: "html" | "markdown" | "svg" | "mermaid" | "code";
+  /** `binary` content arrives as base64; `mime` says what it is. */
+  render: "html" | "markdown" | "svg" | "mermaid" | "code" | "text" | "binary";
+  mime: string;
   extension: string;
   version: number;
   versions: number;

@@ -618,6 +618,7 @@ dependencies = [
 name = "clanky"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "clanky-agent",
  "clanky-code",
  "clanky-core",
@@ -644,6 +645,7 @@ dependencies = [
 name = "clanky-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "clanky-core",
  "getrandom 0.2.17",

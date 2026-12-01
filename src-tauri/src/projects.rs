@@ -3,7 +3,7 @@
 //! the services in `clanky-agent` check what that person may see and change.
 
 use crate::AppState;
-use clanky_agent::artifact::ArtifactKind;
+use clanky_agent::artifact::{Artifact, ArtifactFrom, ArtifactKind};
 use clanky_agent::thread::{Answered, Author, Decision, Step, StepState, ThreadMessage};
 use clanky_agent::{
     ArtifactId, ArtifactService, Directory, Memory, MemoryStore, Origin, Principal, Project,
@@ -65,6 +65,30 @@ pub struct ArtifactSummary {
     title: String,
     kind: String,
     versions: u32,
+    /// "artifact", "file" (a file Clanky or a thread wrote) or "upload".
+    group: &'static str,
+    /// Where it came from, e.g. "Made in Fix login".
+    from: String,
+}
+
+fn group_of(a: &Artifact) -> &'static str {
+    match (&a.kind, &a.from) {
+        (_, ArtifactFrom::Upload) => "upload",
+        (ArtifactKind::File { .. }, _) => "file",
+        _ => "artifact",
+    }
+}
+
+fn from_label(a: &Artifact, threads: &[Thread]) -> String {
+    match &a.from {
+        ArtifactFrom::Clanky => "Saved by Clanky".into(),
+        ArtifactFrom::Upload => "Added by you".into(),
+        ArtifactFrom::Thread { id } => threads
+            .iter()
+            .find(|t| t.id.0 == *id)
+            .map(|t| format!("Made in {}", t.title))
+            .unwrap_or_else(|| "Made in a thread".into()),
+    }
 }
 
 #[derive(Serialize)]
@@ -148,6 +172,13 @@ fn kind_label(kind: &ArtifactKind) -> String {
         ArtifactKind::Svg => "SVG".into(),
         ArtifactKind::Mermaid => "Mermaid".into(),
         ArtifactKind::Code { lang } => format!("Code ({lang})"),
+        ArtifactKind::File { mime, .. } => match mime.split('/').next() {
+            Some("image") => "Image".into(),
+            Some("text") => "Text file".into(),
+            _ if mime == "application/pdf" => "PDF".into(),
+            _ if mime == "application/json" => "JSON".into(),
+            _ => "File".into(),
+        },
     }
 }
 
@@ -266,18 +297,20 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
         .into_iter()
         .map(memory_view)
         .collect();
+    let threads = service::<ThreadManager>(&state)?;
+    let list = threads.list(&who, id);
     let artifacts = service::<ArtifactService>(&state)?
         .list(&who, Some(id))
         .into_iter()
         .map(|a| ArtifactSummary {
             id: a.id.0,
-            title: a.title,
             kind: kind_label(&a.kind),
             versions: a.versions,
+            group: group_of(&a),
+            from: from_label(&a, &list),
+            title: a.title,
         })
         .collect();
-    let threads = service::<ThreadManager>(&state)?;
-    let list = threads.list(&who, id);
     let decisions = threads
         .open_decisions(&who, id)
         .into_iter()
@@ -637,6 +670,8 @@ pub struct ArtifactView {
     kind: String,
     /// "html", "markdown", "svg", "mermaid" or "code".
     render: &'static str,
+    /// For files: the media type; binary content arrives as base64.
+    mime: String,
     extension: String,
     version: u32,
     versions: u32,
@@ -673,6 +708,12 @@ pub fn artifact_view(
             ArtifactKind::Svg => "svg",
             ArtifactKind::Mermaid => "mermaid",
             ArtifactKind::Code { .. } => "code",
+            ArtifactKind::File { binary: true, .. } => "binary",
+            ArtifactKind::File { .. } => "text",
+        },
+        mime: match &a.kind {
+            ArtifactKind::File { mime, .. } => mime.clone(),
+            _ => String::new(),
         },
         extension: a.kind.extension().to_string(),
         version: version.unwrap_or(a.versions),
@@ -699,6 +740,25 @@ pub fn artifact_set_network(state: State<AppState>, id: u64, on: bool) -> Result
     service::<ArtifactService>(&state)?
         .set_network(&who, ArtifactId(id), on)
         .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Adds a file the person picked or dropped to the project library. `data` is base64.
+#[tauri::command]
+pub fn library_upload(
+    state: State<AppState>,
+    id: u64,
+    name: String,
+    data: String,
+) -> Result<u64, String> {
+    use base64::Engine;
+    let who = me(&state)?;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|_| "the file could not be read".to_string())?;
+    service::<ArtifactService>(&state)?
+        .upload(&who, ProjectId(id), &name, &bytes)
+        .map(|a| a.id.0)
         .map_err(|e| e.to_string())
 }
 

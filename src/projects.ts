@@ -14,6 +14,7 @@ import {
   api,
   type ArtifactView,
   type DecisionView,
+  type LibraryGroup,
   type MemberView,
   type ProjectChatLine,
   type ProjectSettings,
@@ -29,7 +30,7 @@ import { isAppName } from "./bridge";
 
 export type View =
   | { kind: "project" }
-  | { kind: "artifacts" }
+  | { kind: "artifacts"; filter?: LibraryGroup }
   | { kind: "chat" }
   | { kind: "thread"; id: number }
   | { kind: "artifact"; id: number; version?: number; source?: boolean }
@@ -189,6 +190,32 @@ function markdown(src: string): HTMLElement {
 }
 
 /** An SVG shown as an image: scripts and outside requests don't run there. */
+/** A file's bytes as base64, for the trip to Rust. */
+function fileBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.indexOf(",") + 1));
+    };
+    reader.onerror = () => reject(new Error("the file could not be read"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Base64 back to bytes, for saving a binary file. */
+function base64Bytes(data: string): Uint8Array<ArrayBuffer> {
+  const raw = atob(data);
+  const bytes = new Uint8Array(new ArrayBuffer(raw.length));
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+/** Files have no separate source view: what you see is the file. */
+function isFileView(a: ArtifactView): boolean {
+  return a.render === "text" || a.render === "binary";
+}
+
 function svgImage(svg: string, label: string): HTMLElement {
   const img = el("img", {
     alt: label,
@@ -527,46 +554,147 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     ];
   }
 
-  /** The artifacts tab's side column: every artifact in the project. */
-  function artifactsNav(p: ProjectView): Child[] {
-    if (p.artifacts.length === 0) return [el("p", { class: "nav-empty" }, "No artifacts yet.")];
+  const LIBRARY_FILTERS: [LibraryGroup | undefined, string][] = [
+    [undefined, "Everything"],
+    ["artifact", "Artifacts"],
+    ["file", "Files from threads"],
+    ["upload", "Your uploads"],
+  ];
+
+  /** The library's side column: the filters, with how many items each holds. */
+  function libraryNav(p: ProjectView, filter: LibraryGroup | undefined): Child[] {
     return [
       el(
         "div",
         { class: "nav-group" },
-        el("h2", {}, "In this project"),
-        ...p.artifacts.map((x) => {
+        el("h2", {}, "Library"),
+        ...LIBRARY_FILTERS.map(([group, label]) => {
+          const n = p.artifacts.filter((a) => !group || a.group === group).length;
           const b = el(
             "button",
             { type: "button", class: "item" },
-            el("span", { class: "item-title" }, x.title),
-            el("span", { class: "item-meta" }, `${x.kind}, v${x.versions}`),
+            el("span", { class: "item-title" }, label),
+            el("span", { class: "item-meta" }, String(n)),
           );
-          b.addEventListener("click", () => void go({ kind: "artifact", id: x.id }));
-          contextMenu(b, () => artifactMenu(x));
+          if (group === filter) b.setAttribute("aria-current", "page");
+          b.addEventListener("click", () => void go({ kind: "artifacts", filter: group }));
           return b;
         }),
       ),
     ];
   }
 
-  function artifactsPage(p: ProjectView): HTMLElement {
-    const section = artifactsSection(p);
-    section.querySelector(".section-head")?.remove();
+  /** Reads files the person picked or dropped and adds them to the library. */
+  async function addFiles(p: ProjectView, files: FileList | File[]): Promise<string[]> {
+    const added: string[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const data = await fileBase64(file);
+        await api.uploadToLibrary(p.id, file.name, data);
+        added.push(file.name);
+      } catch (e) {
+        error = `${file.name}: ${String(e)}`;
+      }
+    }
+    current = await api.project(p.id).catch(() => current);
+    return added;
+  }
+
+  /** A hidden file picker; `done` gets the names that made it into the library. */
+  function filePicker(p: ProjectView, done: (names: string[]) => void): HTMLInputElement {
+    const input = el("input", { type: "file", multiple: true, hidden: true });
+    input.addEventListener("change", async () => {
+      if (!input.files || input.files.length === 0) return;
+      done(await addFiles(p, input.files));
+      input.value = "";
+    });
+    return input;
+  }
+
+  function libraryPage(p: ProjectView, filter: LibraryGroup | undefined): HTMLElement {
+    const shown = p.artifacts.filter((a) => !filter || a.group === filter);
+    const picker = filePicker(p, () => void render());
+    const add = button("Add files", () => picker.click());
+    add.disabled = !p.can_write;
+
+    const rows = shown.map((a) => {
+      const open = el("button", { type: "button", class: "lib-name" }, a.title);
+      open.addEventListener("click", () => void go({ kind: "artifact", id: a.id }));
+      const tr = el(
+        "tr",
+        {},
+        el("td", {}, open),
+        el("td", {}, a.kind),
+        el("td", { class: "lib-dim" }, a.from),
+        el("td", { class: "lib-dim lib-num" }, a.versions === 1 ? "1 version" : `${a.versions} versions`),
+      );
+      contextMenu(tr, () => artifactMenu(a));
+      return tr;
+    });
+    const head = (label: string, cls = "") => {
+      const th = el("th", { scope: "col", class: cls }, label);
+      return th;
+    };
+    const table =
+      shown.length === 0
+        ? el(
+            "p",
+            { class: "empty" },
+            filter === "upload"
+              ? "Nothing uploaded yet."
+              : filter === "file"
+                ? "No files from threads yet. Threads put what they make here."
+                : filter === "artifact"
+                  ? "No artifacts yet. Clanky makes them when you ask for a page, a diagram or a document."
+                  : "The library is empty. Add files, or ask Clanky for a page, a diagram or a document.",
+          )
+        : el(
+            "div",
+            { class: "lib-scroll" },
+            el(
+              "table",
+              { class: "lib" },
+              el("thead", {}, el("tr", {}, head("Name"), head("Kind"), head("From"), head("Versions", "lib-num"))),
+              el("tbody", {}, ...rows),
+            ),
+          );
+
+    const drop = el("div", { class: "drop" }, "Drop files here to add them to the project");
+    if (p.can_write) {
+      drop.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        drop.classList.add("over");
+      });
+      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+      drop.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        drop.classList.remove("over");
+        if (e.dataTransfer?.files.length) {
+          await addFiles(p, e.dataTransfer.files);
+          await render();
+        }
+      });
+    } else drop.textContent = "You can look at the library, but not add to it.";
+
     return el(
       "div",
       { class: "page" },
       el(
         "header",
-        {},
+        { class: "actions", style: "align-items:flex-end;gap:12px 20px" },
         el(
           "div",
           { class: "page-title" },
-          el("h1", {}, "Artifacts"),
-          el("p", { class: "meta", style: "margin:0" }, "Pages, diagrams and documents Clanky made in this project, with every version."),
+          el("h1", {}, "Library"),
+          el(
+            "p",
+            { class: "meta", style: "margin:0" },
+            "Artifacts, files from threads and your uploads, in one place. Every thread in the project can read them.",
+          ),
         ),
+        el("div", { class: "actions" }, add, picker),
       ),
-      el("div", { class: "page-col" }, section),
+      el("div", { class: "page-col stack" }, table, drop),
     );
   }
 
@@ -841,7 +969,7 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     return el(
       "section",
       { class: "stack", style: "gap:0" },
-      sectionHead("h-art", "Artifacts"),
+      sectionHead("h-art", "Library"),
       p.artifacts.length === 0 &&
         el("p", { class: "empty" }, "No artifacts yet. Clanky makes them when you ask for a page, a diagram or a document."),
       ...p.artifacts.map((a) => {
@@ -929,6 +1057,21 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     return node;
   }
 
+  /** The paperclip: adds files to the library and mentions them in the message. */
+  function attachButton(p: ProjectView): HTMLElement {
+    const picker = filePicker(p, (names) => {
+      if (names.length > 0) {
+        const note = names.map((n) => `[Attached: ${n}]`).join(" ");
+        composer.value = composer.value.trim() ? `${composer.value.trimEnd()} ${note}` : `${note} `;
+      }
+      void render().then(() => draft(""));
+    });
+    const b = el("button", { type: "button", class: "btn quiet icon", ariaLabel: "Attach files", title: "Attach files" });
+    b.append(glyph('<path d="M20.5 11.5l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.7-8.7a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>', "clip"));
+    b.addEventListener("click", () => picker.click());
+    return el("span", { class: "attach" }, b, picker);
+  }
+
   /** Puts text in the composer (empty keeps what is there) and moves the cursor to it. */
   function draft(text: string) {
     if (text) composer.value = text;
@@ -1009,7 +1152,14 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
         ),
       ),
       el("div", { class: "chat-scroll" }, el("div", { class: "chat-lines", role: "log" }, ...items)),
-      el("div", { class: "composer" }, el("label", { class: "sr-only", htmlFor: "composer" }, "Message Clanky"), composer, sendButton),
+      el(
+        "div",
+        { class: "composer" },
+        el("label", { class: "sr-only", htmlFor: "composer" }, "Message Clanky"),
+        p.can_write && attachButton(p),
+        composer,
+        sendButton,
+      ),
     );
   }
 
@@ -1183,7 +1333,7 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       b.setAttribute("aria-pressed", String(on));
       return b;
     };
-    const toggle = el(
+    const toggle = isFileView(a) ? null : el(
       "div",
       { class: "view-toggle", role: "group", ariaLabel: "View" },
       seg("Preview", !source, () => void go({ kind: "artifact", id: a.id, version: a.version })),
@@ -1199,13 +1349,19 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
           }),
       ),
     );
+    const isFile = a.render === "text" || a.render === "binary";
+    const safe = a.title.replace(/[\\/:*?"<>|]+/g, "-");
     const download = button(
-      `Save as .${a.extension}`,
+      isFile ? "Save" : `Save as .${a.extension}`,
       () => {
-        const url = URL.createObjectURL(new Blob([a.content], { type: "text/plain;charset=utf-8" }));
+        const blob =
+          a.render === "binary"
+            ? new Blob([base64Bytes(a.content)], { type: a.mime || "application/octet-stream" })
+            : new Blob([a.content], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
         const link = el("a", {
           href: url,
-          download: `${a.title.replace(/[\\/:*?"<>|]+/g, "-")}.${a.extension}`,
+          download: isFile ? safe : `${safe}.${a.extension}`,
         });
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1254,7 +1410,12 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     }
 
     let body: HTMLElement;
-    if (source || a.render === "code") body = el("pre", {}, a.content);
+    if (a.render === "binary") {
+      body = a.mime.startsWith("image/") && a.mime !== "image/svg+xml"
+        ? el("img", { class: "lib-image", src: `data:${a.mime};base64,${a.content}`, alt: a.title })
+        : el("div", { class: "no-preview" }, el("p", {}, "No preview for this kind of file."), el("p", { class: "note" }, "Save it to open it in another app."));
+    } else if (a.render === "text" && /\.(md|markdown)$/i.test(a.title) && !source) body = markdown(a.content);
+    else if (source || a.render === "code" || a.render === "text") body = el("pre", {}, a.content);
     else if (a.render === "markdown") body = markdown(a.content);
     else if (a.render === "svg") body = svgImage(a.content, a.title);
     else if (a.render === "mermaid") body = await mermaidImage(a.content, a.title);
@@ -1277,7 +1438,11 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
           "div",
           { class: "page-title" },
           el("h1", {}, a.title),
-          el("p", { class: "meta", style: "margin:0" }, `${a.kind}, version ${a.version} of ${a.versions}.`),
+          el(
+            "p",
+            { class: "meta", style: "margin:0" },
+            a.versions > 1 ? `${a.kind}, version ${a.version} of ${a.versions}.` : `${a.kind}.`,
+          ),
         ),
         el("div", { class: "actions" }, toggle, download),
       ),
@@ -1768,8 +1933,8 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       return;
     }
     if (view.kind === "artifacts") {
-      setTitle("Artifacts");
-      put(artifactsNav(p), artifactsPage(p));
+      setTitle("Library");
+      put(libraryNav(p, view.filter), libraryPage(p, view.filter));
       return;
     }
     if (view.kind === "settings") {

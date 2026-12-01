@@ -1358,3 +1358,98 @@ select.field {
   margin: 14px 0 0;
   color: var(--copper-light);
 }
+
+/* --- Library --- */
+
+.lib-scroll {
+  overflow-x: auto;
+}
+
+table.lib {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+table.lib th {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+table.lib td {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+table.lib tr:hover td {
+  background: var(--hover);
+}
+
+table.lib td:first-child {
+  padding: 0;
+}
+
+.lib-name {
+  width: 100%;
+  padding: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--cream);
+  text-align: left;
+  font:
+    500 14px "Schibsted Grotesk",
+    sans-serif;
+  cursor: pointer;
+}
+
+.lib-dim {
+  color: var(--muted);
+}
+
+.lib-num {
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.drop {
+  padding: 18px;
+  border: 1px dashed var(--copper);
+  border-radius: 10px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+  transition: background 0.15s;
+}
+
+.drop.over {
+  background: var(--hover);
+  color: var(--cream);
+}
+
+.lib-image {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: 0 auto;
+}
+
+.no-preview {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.no-preview p {
+  margin: 0 0 6px;
+}
+
+.composer .attach {
+  display: flex;
+  align-items: flex-end;
+}

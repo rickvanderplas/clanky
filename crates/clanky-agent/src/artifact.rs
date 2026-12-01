@@ -28,7 +28,30 @@ pub enum ArtifactKind {
     Markdown,
     Svg,
     Mermaid,
-    Code { lang: String },
+    Code {
+        lang: String,
+    },
+    /// A plain file in the project library: one Clanky or a thread wrote, or one the
+    /// person added. Binary content is kept as base64.
+    File {
+        name: String,
+        mime: String,
+        #[serde(default)]
+        binary: bool,
+    },
+}
+
+/// Where an artifact came from, for the library.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ArtifactFrom {
+    /// Saved by Clanky in a chat.
+    #[default]
+    Clanky,
+    /// Made in a project thread.
+    Thread { id: u64 },
+    /// Added by the person.
+    Upload,
 }
 
 impl ArtifactKind {
@@ -52,6 +75,11 @@ impl ArtifactKind {
             Self::Markdown => "md",
             Self::Svg => "svg",
             Self::Mermaid => "mmd",
+            Self::File { name, .. } => name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext)
+                .filter(|ext| !ext.is_empty() && ext.len() <= 8)
+                .unwrap_or("bin"),
             Self::Code { lang } => match lang.as_str() {
                 "rust" => "rs",
                 "python" => "py",
@@ -78,6 +106,8 @@ pub struct Artifact {
     pub versions: u32,
     /// HTML may load from the fixed CDN list. Off by default.
     pub network: bool,
+    #[serde(default)]
+    pub from: ArtifactFrom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,6 +221,29 @@ pub struct ArtifactService {
 }
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
+/// Largest file the library takes, before base64.
+pub const MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+/// A file's media type from its name; `application/octet-stream` when unknown.
+pub fn mime_of(name: &str) -> &'static str {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase());
+    match ext.as_deref() {
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("svg") => "image/svg+xml",
+        Some("pdf") => "application/pdf",
+        Some("md" | "markdown") => "text/markdown",
+        Some("txt" | "log") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("html" | "htm") => "text/html",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        _ => "application/octet-stream",
+    }
+}
 
 impl ArtifactService {
     pub fn new(store: Arc<dyn ArtifactStore>, projects: Arc<ProjectService>) -> Self {
@@ -205,6 +258,60 @@ impl ArtifactService {
         title: &str,
         kind: ArtifactKind,
         content: &str,
+    ) -> Result<Artifact, ArtifactError> {
+        self.create_from(who, project, title, kind, content, ArtifactFrom::Clanky)
+    }
+
+    /// Adds a file the person picked to a project's library. Text stays text; anything
+    /// else is kept as base64.
+    pub fn upload(
+        &self,
+        who: &Principal,
+        project: ProjectId,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<Artifact, ArtifactError> {
+        use base64::Engine;
+        let name = name.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+        if name.is_empty() {
+            return Err(ArtifactError::Invalid("the file has no name".into()));
+        }
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err(ArtifactError::Invalid("files can be up to 8 MB".into()));
+        }
+        let text = std::str::from_utf8(bytes)
+            .ok()
+            .filter(|t| !t.contains('\0'));
+        let (content, binary) = match text {
+            Some(t) => (t.to_string(), false),
+            None => (
+                base64::engine::general_purpose::STANDARD.encode(bytes),
+                true,
+            ),
+        };
+        self.create_from(
+            who,
+            Some(project),
+            name,
+            ArtifactKind::File {
+                name: name.to_string(),
+                mime: mime_of(name).to_string(),
+                binary,
+            },
+            &content,
+            ArtifactFrom::Upload,
+        )
+    }
+
+    /// Creates an artifact and records where it came from.
+    pub fn create_from(
+        &self,
+        who: &Principal,
+        project: Option<ProjectId>,
+        title: &str,
+        kind: ArtifactKind,
+        content: &str,
+        from: ArtifactFrom,
     ) -> Result<Artifact, ArtifactError> {
         match project {
             Some(id) => {
@@ -221,7 +328,7 @@ impl ArtifactService {
                 "a title has 1 to 120 characters".into(),
             ));
         }
-        check_size(content)?;
+        check_size(&kind, content)?;
         Ok(self.store.create(
             Artifact {
                 id: ArtifactId(0),
@@ -231,6 +338,7 @@ impl ArtifactService {
                 kind,
                 versions: 0,
                 network: false,
+                from,
             },
             content,
         ))
@@ -243,8 +351,8 @@ impl ArtifactService {
         id: ArtifactId,
         content: &str,
     ) -> Result<Artifact, ArtifactError> {
-        self.writable(who, id)?;
-        check_size(content)?;
+        let artifact = self.writable(who, id)?;
+        check_size(&artifact.kind, content)?;
         self.store
             .add_version(id, content)
             .ok_or(ArtifactError::NotFound)?;
@@ -379,11 +487,17 @@ fn trusted(who: &Principal) -> bool {
     who.is_verified() && who.role != Role::Guest
 }
 
-fn check_size(content: &str) -> Result<(), ArtifactError> {
-    if content.len() > MAX_BYTES {
-        return Err(ArtifactError::Invalid(
-            "artifact is larger than 2 MB".into(),
-        ));
+fn check_size(kind: &ArtifactKind, content: &str) -> Result<(), ArtifactError> {
+    let limit = match kind {
+        // Base64 grows by a third.
+        ArtifactKind::File { .. } => MAX_FILE_BYTES / 3 * 4 + 4,
+        _ => MAX_BYTES,
+    };
+    if content.len() > limit {
+        return Err(ArtifactError::Invalid(match kind {
+            ArtifactKind::File { .. } => "files can be up to 8 MB".into(),
+            _ => "artifact is larger than 2 MB".into(),
+        }));
     }
     Ok(())
 }
@@ -406,7 +520,7 @@ fn id_arg(input: &Value) -> Result<ArtifactId, ToolError> {
 
 /// `artifact_create`, `artifact_update`, `artifact_read` and `artifact_list`.
 pub fn tools(service: Arc<ArtifactService>) -> Vec<ArtifactTool> {
-    let kinds = json!(["html", "markdown", "svg", "mermaid", "code"]);
+    let kinds = json!(["html", "markdown", "svg", "mermaid", "code", "file"]);
     vec![
         ArtifactTool {
             service: service.clone(),
@@ -414,7 +528,9 @@ pub fn tools(service: Arc<ArtifactService>) -> Vec<ArtifactTool> {
             spec: spec(
                 "artifact_create",
                 "Make something the user can look at: an HTML page, a Markdown document, \
-                 an SVG or Mermaid diagram, or code. Saved in the open project, if any.",
+                 an SVG or Mermaid diagram, or code. Saved in the open project, if any. \
+                 Use kind file with a file name for a plain text file for the project \
+                 library, such as notes, a CSV or a config.",
                 Effect::Write,
                 json!({
                     "type": "object",
@@ -422,6 +538,7 @@ pub fn tools(service: Arc<ArtifactService>) -> Vec<ArtifactTool> {
                         "title": {"type": "string"},
                         "kind": {"type": "string", "enum": kinds},
                         "lang": {"type": "string", "description": "Language when kind is code"},
+                        "name": {"type": "string", "description": "File name when kind is file, e.g. notes.md"},
                         "content": {"type": "string"}
                     },
                     "required": ["title", "kind", "content"]
@@ -473,7 +590,7 @@ pub fn tools(service: Arc<ArtifactService>) -> Vec<ArtifactTool> {
             action: Action::List,
             spec: spec(
                 "artifact_list",
-                "List the artifacts of the open project, or the user's own outside projects.",
+                "List the library of the open project (artifacts, files threads wrote and files the person uploaded), or the user's own artifacts outside projects.",
                 Effect::Read,
                 json!({"type": "object", "properties": {}}),
             ),
@@ -505,17 +622,32 @@ impl Tool for ArtifactTool {
         let fail = |e: ArtifactError| ToolError(e.to_string());
         match self.action {
             Action::Create => {
-                let kind = ArtifactKind::parse(
-                    input["kind"].as_str().ok_or("missing \"kind\"")?,
-                    input["lang"].as_str(),
-                )?;
+                let kind = match input["kind"].as_str().ok_or("missing \"kind\"")? {
+                    "file" => {
+                        let name = input["name"]
+                            .as_str()
+                            .or(input["title"].as_str())
+                            .ok_or("missing \"name\"")?;
+                        ArtifactKind::File {
+                            name: name.to_string(),
+                            mime: mime_of(name).to_string(),
+                            binary: false,
+                        }
+                    }
+                    other => ArtifactKind::parse(other, input["lang"].as_str())?,
+                };
+                let from = match ctx.thread {
+                    Some(t) => ArtifactFrom::Thread { id: t.0 },
+                    None => ArtifactFrom::Clanky,
+                };
                 let a = svc
-                    .create(
+                    .create_from(
                         who,
                         ctx.project.map(|p| p.id),
                         input["title"].as_str().ok_or("missing \"title\"")?,
                         kind,
                         input["content"].as_str().ok_or("missing \"content\"")?,
+                        from,
                     )
                     .map_err(fail)?;
                 Ok(format!("Created artifact {} \"{}\".", a.id, a.title))
@@ -540,6 +672,19 @@ impl Tool for ArtifactTool {
             Action::Read => {
                 let version = input["version"].as_u64().map(|v| v as u32);
                 let (a, content) = svc.read(who, id_arg(&input)?, version).map_err(fail)?;
+                if let ArtifactKind::File {
+                    name,
+                    mime,
+                    binary: true,
+                } = &a.kind
+                {
+                    return Ok(format!(
+                        "File {} \"{name}\" ({mime}, about {} KB) is binary; its content \
+                         can't be read as text.",
+                        a.id,
+                        content.len() * 3 / 4 / 1024
+                    ));
+                }
                 Ok(format!(
                     "Artifact {} \"{}\", version {} of {}:\n{content}",
                     a.id,
@@ -551,11 +696,21 @@ impl Tool for ArtifactTool {
             Action::List => {
                 let list = svc.list(who, ctx.project.map(|p| p.id));
                 if list.is_empty() {
-                    return Ok("No artifacts.".into());
+                    return Ok("The library is empty.".into());
                 }
                 Ok(list
                     .iter()
-                    .map(|a| format!("- {} \"{}\" ({:?}, v{})", a.id, a.title, a.kind, a.versions))
+                    .map(|a| {
+                        let from = match a.from {
+                            ArtifactFrom::Clanky => String::new(),
+                            ArtifactFrom::Thread { id } => format!(", from thread {id}"),
+                            ArtifactFrom::Upload => ", uploaded by the person".into(),
+                        };
+                        format!(
+                            "- {} \"{}\" ({:?}, v{}{from})",
+                            a.id, a.title, a.kind, a.versions
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
@@ -688,5 +843,71 @@ mod tests {
         assert!(svc
             .create(&Principal::guest(), None, "X", ArtifactKind::Markdown, "x")
             .is_err());
+    }
+
+    #[test]
+    fn the_library_keeps_uploads_and_files_from_threads() {
+        let (svc, projects) = setup();
+        let owner = p("o", Role::Owner);
+        let project = projects.create(&owner, "House").unwrap();
+        projects
+            .set_member(
+                &owner,
+                project.id,
+                &UserId::new("v"),
+                Some(ProjectRole::Viewer),
+            )
+            .unwrap();
+
+        let text = svc
+            .upload(&owner, project.id, "C:\\Users\\me\\notes.md", b"# Notes")
+            .unwrap();
+        assert_eq!(text.title, "notes.md");
+        assert_eq!(text.from, ArtifactFrom::Upload);
+        assert!(
+            matches!(&text.kind, ArtifactKind::File { binary: false, mime, .. } if mime == "text/markdown")
+        );
+        assert_eq!(text.kind.extension(), "md");
+
+        let image = svc
+            .upload(
+                &owner,
+                project.id,
+                "shot.png",
+                &[0x89, b'P', b'N', b'G', 0, 1],
+            )
+            .unwrap();
+        assert!(matches!(
+            image.kind,
+            ArtifactKind::File { binary: true, .. }
+        ));
+        assert_eq!(svc.read(&owner, image.id, None).unwrap().1, "iVBORwAB");
+        assert!(svc
+            .upload(&owner, project.id, "big.bin", &vec![0; MAX_FILE_BYTES + 1])
+            .is_err());
+        assert_eq!(
+            svc.upload(&p("v", Role::Member), project.id, "x.txt", b"x"),
+            Err(ArtifactError::NotAllowed)
+        );
+
+        // A thread writes a file with the tool; reading a binary one gives no base64.
+        let thread_ctx = ToolContext {
+            principal: &owner,
+            conversation_id: "thread",
+            project: Some(&project),
+            thread: Some(crate::thread::ThreadId(5)),
+        };
+        let svc = Arc::new(svc);
+        let all = tools(svc.clone());
+        all[0]
+            .call(
+                &thread_ctx,
+                json!({"title": "todo.txt", "kind": "file", "name": "todo.txt", "content": "milk"}),
+            )
+            .unwrap();
+        let made = &svc.list(&owner, Some(project.id))[0];
+        assert_eq!(made.from, ArtifactFrom::Thread { id: 5 });
+        let read = all[2].call(&thread_ctx, json!({"id": image.id.0})).unwrap();
+        assert!(read.contains("is binary"), "{read}");
     }
 }

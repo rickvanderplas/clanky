@@ -86,7 +86,28 @@ pub struct Thread {
     pub updated: u64,
     /// The last answer of the runner.
     pub result: Option<String>,
+    /// The thread's own checklist, kept up to date by the thread (`thread_progress`).
+    #[serde(default)]
+    pub steps: Vec<Step>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Todo,
+    Now,
+    Done,
+}
+
+/// One line of a thread's checklist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub text: String,
+    pub state: StepState,
+}
+
+/// Most lines a checklist keeps.
+const MAX_STEPS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "user", rename_all = "snake_case")]
@@ -101,6 +122,9 @@ pub struct ThreadMessage {
     pub thread: ThreadId,
     pub author: Author,
     pub text: String,
+    /// Unix seconds; 0 for messages saved before times were kept.
+    #[serde(default)]
+    pub at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -344,12 +368,14 @@ impl ThreadManager {
                 state: ThreadState::Queued,
                 updated: now(),
                 result: None,
+                steps: Vec::new(),
             };
             st.threads.push(thread.clone());
             st.messages.push(ThreadMessage {
                 thread: thread.id,
                 author: Author::Orchestrator,
                 text: goal.trim().to_string(),
+                at: now(),
             });
             st.inbox
                 .entry(thread.id)
@@ -386,6 +412,7 @@ impl ThreadManager {
                     Author::Orchestrator
                 },
                 text: text.to_string(),
+                at: now(),
             });
             st.inbox.entry(id).or_default().push(text.to_string());
             if let Some(t) = st.threads.iter_mut().find(|t| t.id == id) {
@@ -569,6 +596,63 @@ impl ThreadManager {
         st.decisions.push(decision.clone());
         self.flush(&mut st);
         Ok(decision)
+    }
+
+    /// Renames a thread for the person; needs write access to the project.
+    pub fn rename(
+        &self,
+        who: &Principal,
+        id: ThreadId,
+        title: &str,
+    ) -> Result<Thread, ThreadError> {
+        let thread = self.readable(who, id)?;
+        self.require(who, thread.project, ProjectRole::can_write)?;
+        self.retitle(id, title)
+    }
+
+    /// Renames a thread from inside it, or for the orchestrator.
+    fn retitle(&self, id: ThreadId, title: &str) -> Result<Thread, ThreadError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(ThreadError::Invalid("a thread needs a title".into()));
+        }
+        {
+            let mut st = self.state.lock().unwrap();
+            let t = st
+                .threads
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or(ThreadError::NotFound)?;
+            t.title = title.chars().take(120).collect();
+            t.updated = now();
+            self.flush(&mut st);
+        }
+        self.get(id).ok_or(ThreadError::NotFound)
+    }
+
+    /// Replaces a thread's checklist; called from inside the thread.
+    pub fn set_steps(&self, id: ThreadId, steps: Vec<Step>) -> Result<Thread, ThreadError> {
+        let steps: Vec<Step> = steps
+            .into_iter()
+            .filter(|s| !s.text.trim().is_empty())
+            .take(MAX_STEPS)
+            .map(|s| Step {
+                text: s.text.trim().chars().take(200).collect(),
+                state: s.state,
+            })
+            .collect();
+        {
+            let mut st = self.state.lock().unwrap();
+            let t = st
+                .threads
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or(ThreadError::NotFound)?;
+            t.steps = steps;
+            t.updated = now();
+            self.flush(&mut st);
+        }
+        self.get(id).ok_or(ThreadError::NotFound)
     }
 
     /// Stops every working or queued thread in a project, when it is archived.
@@ -782,6 +866,7 @@ impl ThreadManager {
                         thread: id,
                         author: Author::Thread,
                         text: reply.clone(),
+                        at: now(),
                     });
                 }
             }
@@ -833,6 +918,8 @@ enum Action {
     Read,
     Stop,
     Ask,
+    Progress,
+    Rename,
 }
 
 /// One of the thread tools; see [`tools`].
@@ -843,7 +930,8 @@ pub struct ThreadTool {
 }
 
 /// Orchestrator tools for the project chat (`thread_spawn`, `thread_message`,
-/// `thread_list`, `thread_read`, `thread_stop`) and `thread_ask` for threads themselves.
+/// `thread_list`, `thread_read`, `thread_stop`), `thread_ask` and `thread_progress` for
+/// threads themselves, and `thread_rename` for both.
 pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
     let id_schema = json!({
         "type": "object",
@@ -938,6 +1026,47 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
                 }),
             ),
         ),
+        t(
+            Action::Progress,
+            spec(
+                "thread_progress",
+                "Inside a thread: show your checklist to the person. Post it when you start \
+                 and send the whole list again as each step changes. List only your own \
+                 steps, in order; at most one is \"now\".",
+                Effect::Read,
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "steps": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "text": {"type": "string"},
+                                    "state": {"type": "string", "enum": ["todo", "now", "done"]}
+                                },
+                                "required": ["text", "state"]
+                            }
+                        }
+                    },
+                    "required": ["steps"]
+                }),
+            ),
+        ),
+        t(
+            Action::Rename,
+            spec(
+                "thread_rename",
+                "Rename a thread when its goal changed: three to six words that lead with the \
+                 goal's verb. Inside a thread, leave out \"id\" to rename your own.",
+                Effect::Read,
+                json!({
+                    "type": "object",
+                    "properties": {"id": {"type": "integer"}, "title": {"type": "string"}},
+                    "required": ["title"]
+                }),
+            ),
+        ),
     ]
 }
 
@@ -963,6 +1092,39 @@ impl Tool for ThreadTool {
                 )
                 .map_err(fail)?;
             return Ok("Asked. The person's answer arrives as a message.".into());
+        }
+        if let Action::Progress = self.action {
+            let thread = ctx
+                .thread
+                .ok_or("thread_progress only works inside a thread")?;
+            let steps: Vec<Step> =
+                serde_json::from_value(input["steps"].clone()).map_err(|e| e.to_string())?;
+            let t = self.threads.set_steps(thread, steps).map_err(fail)?;
+            let done = t
+                .steps
+                .iter()
+                .filter(|s| s.state == StepState::Done)
+                .count();
+            return Ok(format!(
+                "Checklist shown: {done} of {} done.",
+                t.steps.len()
+            ));
+        }
+        if let Action::Rename = self.action {
+            let title = input["title"].as_str().ok_or("missing \"title\"")?;
+            let t = match (ctx.thread, input["id"].as_u64()) {
+                (Some(own), None) => self.threads.retitle(own, title).map_err(fail)?,
+                (Some(own), Some(id)) if id == own.0 => {
+                    self.threads.retitle(own, title).map_err(fail)?
+                }
+                (Some(_), Some(_)) => return Err("threads can only rename themselves".into()),
+                (None, Some(id)) => self
+                    .threads
+                    .rename(ctx.principal, ThreadId(id), title)
+                    .map_err(fail)?,
+                (None, None) => return Err("missing \"id\"".into()),
+            };
+            return Ok(format!("Renamed to \"{}\".", t.title));
         }
         if ctx.thread.is_some() {
             return Err("threads cannot manage other threads".into());
@@ -1016,6 +1178,17 @@ impl Tool for ThreadTool {
             Action::Read => {
                 let (t, messages) = m.read(who, thread_arg(&input)?).map_err(fail)?;
                 let mut out = format!("Thread {} \"{}\": {}", t.id, t.title, t.state.label());
+                if !t.steps.is_empty() {
+                    let done = t
+                        .steps
+                        .iter()
+                        .filter(|s| s.state == StepState::Done)
+                        .count();
+                    out.push_str(&format!("\nChecklist: {done} of {} done", t.steps.len()));
+                    if let Some(now) = t.steps.iter().find(|s| s.state == StepState::Now) {
+                        out.push_str(&format!("; now: {}", now.text));
+                    }
+                }
                 for msg in messages {
                     let who = match msg.author {
                         Author::Person(_) => "person",
@@ -1030,7 +1203,7 @@ impl Tool for ThreadTool {
                 let t = m.stop(who, thread_arg(&input)?).map_err(fail)?;
                 Ok(format!("Thread {} stopped.", t.id))
             }
-            Action::Ask => unreachable!(),
+            Action::Ask | Action::Progress | Action::Rename => unreachable!(),
         }
     }
 }
@@ -1310,5 +1483,71 @@ mod tests {
         assert!(db.chat_lines(gone).is_empty());
         let again = ThreadManager::with_store(projects, Limits::default(), db);
         assert_eq!(again.list(&p("o"), kept).len(), 1);
+    }
+    fn tool(m: &Arc<ThreadManager>, name: &str) -> ThreadTool {
+        tools(m.clone())
+            .into_iter()
+            .find(|t| t.spec.name == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_thread_keeps_a_checklist_and_can_be_renamed() {
+        let db = Arc::new(crate::sqlite::SqliteStore::in_memory().unwrap());
+        let projects = Arc::new(ProjectService::new(db.clone(), db.clone()));
+        let project = projects.create(&p("o"), "Clanky").unwrap();
+        let m = ThreadManager::with_store(projects.clone(), Limits::default(), db.clone());
+        m.set_runner(
+            "clanky",
+            Arc::new(Echo {
+                hold: Arc::new(Mutex::new(false)),
+                ask: None,
+            }),
+        );
+        let t = m
+            .spawn(&p("o"), project.id, "Fix login", "fix it", Runner::Clanky)
+            .unwrap();
+        wait(&m, t.id, ThreadState::Done);
+        let owner = p("o");
+        let inside = ToolContext {
+            principal: &owner,
+            conversation_id: "thread",
+            project: Some(&project),
+            thread: Some(t.id),
+        };
+        let out = tool(&m, "thread_progress")
+            .call(
+                &inside,
+                json!({"steps": [
+                    {"text": "Read the code", "state": "done"},
+                    {"text": "Fix it", "state": "now"},
+                    {"text": "  ", "state": "todo"},
+                    {"text": "Open a pull request", "state": "todo"}
+                ]}),
+            )
+            .unwrap();
+        assert_eq!(out, "Checklist shown: 1 of 3 done.");
+        let steps = m.get(t.id).unwrap().steps;
+        assert_eq!(steps[1].state, StepState::Now);
+
+        // A thread renames itself, never another one.
+        tool(&m, "thread_rename")
+            .call(&inside, json!({"title": "Fix the login form"}))
+            .unwrap();
+        assert!(tool(&m, "thread_rename")
+            .call(&inside, json!({"id": 7, "title": "Other"}))
+            .is_err());
+        // The person renames from the thread page.
+        m.rename(&owner, t.id, "  Fix sign-in  ").unwrap();
+        assert!(m.rename(&p("stranger"), t.id, "Mine").is_err());
+        assert!(m.rename(&owner, t.id, " ").is_err());
+
+        // Both survive a restart.
+        let again = ThreadManager::with_store(projects, Limits::default(), db);
+        let t = again.get(t.id).unwrap();
+        assert_eq!(t.title, "Fix sign-in");
+        assert_eq!(t.steps.len(), 3);
+        let (_, messages) = again.read(&owner, t.id).unwrap();
+        assert!(messages.iter().all(|m| m.at > 0));
     }
 }

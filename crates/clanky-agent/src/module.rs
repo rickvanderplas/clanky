@@ -245,7 +245,9 @@ impl ThreadRunner for ClankyRunner {
             thread: Some(thread.id),
             context: Some(&format!(
                 "You are working in the thread \"{}\". Do the work and end with a short \
-                 result. Use thread_ask when the person must decide.",
+                 result. Keep your checklist with thread_progress: post it when you start \
+                 and update it as each step completes. Use thread_ask when the person must \
+                 decide. The person may write to you directly in this thread.",
                 thread.title
             )),
         };

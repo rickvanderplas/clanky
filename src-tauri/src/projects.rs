@@ -4,7 +4,7 @@
 
 use crate::AppState;
 use clanky_agent::artifact::ArtifactKind;
-use clanky_agent::thread::{Author, Decision, ThreadMessage};
+use clanky_agent::thread::{Author, Decision, Step, StepState, ThreadMessage};
 use clanky_agent::{
     ArtifactId, ArtifactService, Directory, Memory, MemoryStore, Origin, Principal, Project,
     ProjectChat, ProjectChatLine, ProjectId, ProjectRole, ProjectService, ProjectUpdate, Scope,
@@ -74,6 +74,9 @@ pub struct ThreadSummary {
     state: clanky_agent::ThreadState,
     runner: String,
     updated: u64,
+    /// Checklist lines done, and in total; 0 of 0 when the thread keeps none.
+    steps_done: usize,
+    steps_total: usize,
 }
 
 #[derive(Serialize)]
@@ -305,6 +308,12 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
                 state: t.state,
                 runner: runner_label(t),
                 updated: t.updated,
+                steps_done: t
+                    .steps
+                    .iter()
+                    .filter(|s| s.state == StepState::Done)
+                    .count(),
+                steps_total: t.steps.len(),
             })
             .collect(),
         decisions,
@@ -682,8 +691,11 @@ pub fn artifact_set_network(state: State<AppState>, id: u64, on: bool) -> Result
 
 #[derive(Serialize)]
 pub struct ThreadLine {
+    /// "you", "clanky" (a note from the project chat) or "thread".
     who: &'static str,
     text: String,
+    /// Unix seconds; 0 when unknown.
+    at: u64,
 }
 
 #[derive(Serialize)]
@@ -694,6 +706,7 @@ pub struct ThreadView {
     runner: String,
     updated: u64,
     history: Vec<ThreadLine>,
+    steps: Vec<Step>,
 }
 
 #[tauri::command]
@@ -712,14 +725,25 @@ pub fn thread_view(state: State<AppState>, id: u64) -> Result<ThreadView, String
             .into_iter()
             .map(|m: ThreadMessage| ThreadLine {
                 who: match m.author {
-                    Author::Person(_) => "You",
-                    Author::Orchestrator => "Clanky",
-                    Author::Thread => "Thread",
+                    Author::Person(_) => "you",
+                    Author::Orchestrator => "clanky",
+                    Author::Thread => "thread",
                 },
                 text: m.text,
+                at: m.at,
             })
             .collect(),
+        steps: t.steps,
     })
+}
+
+#[tauri::command]
+pub fn thread_rename(state: State<AppState>, id: u64, title: String) -> Result<(), String> {
+    let who = me(&state)?;
+    service::<ThreadManager>(&state)?
+        .rename(&who, ThreadId(id), &title)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Stop, or resume/reopen by sending a message.

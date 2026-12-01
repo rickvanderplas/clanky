@@ -147,9 +147,28 @@ impl fmt::Display for AgentError {
 
 impl std::error::Error for AgentError {}
 
-/// Asks the speaker to approve a tool call. The chat pop-up implements this later.
+/// Where a tool call that needs a yes happens: a project chat, a thread, or neither.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Place {
+    pub project: Option<ProjectId>,
+    pub thread: Option<ThreadId>,
+}
+
+/// Asks the speaker to approve a tool call.
 pub trait Confirmer: Send + Sync {
     fn confirm(&self, principal: &Principal, tool: &ToolSpec, call: &ToolCall) -> bool;
+
+    /// Like [`Confirmer::confirm`], knowing where the call happens, so a project can ask
+    /// in its own chat or thread instead of a dialog.
+    fn confirm_at(
+        &self,
+        principal: &Principal,
+        tool: &ToolSpec,
+        call: &ToolCall,
+        _place: Place,
+    ) -> bool {
+        self.confirm(principal, tool, call)
+    }
 }
 
 /// Declines every confirmation.
@@ -474,9 +493,15 @@ impl Agent {
         match self.policy.decide(principal, spec) {
             Decision::Allow => {}
             Decision::Deny => return Err("this user is not allowed to use this tool".into()),
+            // A call that only looks, like listing a folder, needs no yes.
+            Decision::Confirm if tool.harmless(&call.input) => {}
             Decision::Confirm => {
                 self.set_status(Status::NeedsYou);
-                let approved = self.confirmer.confirm(principal, spec, call);
+                let place = Place {
+                    project: project.map(|p| p.id),
+                    thread: turn.thread,
+                };
+                let approved = self.confirmer.confirm_at(principal, spec, call, place);
                 self.set_status(Status::Running);
                 if !approved {
                     return Err("the user did not approve this action".into());

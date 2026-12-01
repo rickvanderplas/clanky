@@ -1,5 +1,6 @@
 //! `shell_run`: one command in the system shell, PowerShell on Windows. `External`, so the
-//! person is asked first. Runs without a console window and is killed at its timeout.
+//! person is asked first, unless the command only looks around (see [`read_only`]). Runs
+//! without a console window and is killed at its timeout.
 
 use crate::common::{expand_home, household, number, opt_text, tail, text, FnTool};
 use clanky_agent::module::background_command;
@@ -137,7 +138,7 @@ pub fn tool() -> crate::common::FnTool {
     FnTool::new(
         "shell_run",
         &format!(
-            "Run a command on this computer in {shell}. Asks first. Starts in the home folder \
+            "Run a command on this computer in {shell}. Asks first, unless it only lists or reads. Starts in the home folder \
              unless cwd is given."
         ),
         json!({
@@ -157,6 +158,189 @@ pub fn tool() -> crate::common::FnTool {
             run(script, opt_text(&input, "cwd"), timeout)
         },
     )
+    .harmless_when(|input| {
+        input
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(read_only)
+    })
+}
+
+/// Commands that only read: list, show, search and format. Compared in lower case, since
+/// PowerShell ignores case. `git` is left out on purpose: a repository's own config can
+/// make it run programs.
+const READERS: &[&str] = &[
+    // PowerShell and its aliases.
+    "get-childitem",
+    "gci",
+    "dir",
+    "ls",
+    "get-item",
+    "gi",
+    "get-content",
+    "gc",
+    "cat",
+    "type",
+    "get-location",
+    "gl",
+    "pwd",
+    "test-path",
+    "resolve-path",
+    "select-string",
+    "sls",
+    "select-object",
+    "select",
+    "where-object",
+    "where",
+    "sort-object",
+    "sort",
+    "measure-object",
+    "measure",
+    "format-table",
+    "ft",
+    "format-list",
+    "fl",
+    "format-wide",
+    "out-string",
+    "write-output",
+    "echo",
+    "get-date",
+    // Unix.
+    "head",
+    "tail",
+    "wc",
+    "grep",
+    "rg",
+    "find",
+    "stat",
+    "du",
+    "df",
+    "which",
+    "whoami",
+    "uname",
+];
+
+/// Arguments that make an otherwise reading command write, delete or run something.
+fn writes(command: &str, arg: &str) -> bool {
+    const FIND: &[&str] = &[
+        "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+    ];
+    let arg = arg.to_ascii_lowercase();
+    (command == "find" && FIND.contains(&arg.as_str()))
+        || (command == "sort" && (arg == "-o" || arg.starts_with("--output")))
+        || (command == "rg" && arg.starts_with("--pre"))
+}
+
+/// True when `script` only reads: every command in it, separated by `|`, `;`, `&&`, `||`
+/// or new lines, is a known reader, and nothing redirects to a file, starts a
+/// subexpression or runs code. A script block (as in `Where-Object { $_.Name -like 'a*' }`)
+/// may only hold variables, operators and literals. When unsure it says no, so the
+/// person is asked as before.
+pub fn read_only(script: &str) -> bool {
+    let Some(plain) = without_quotes(script) else {
+        return false;
+    };
+    if plain.contains(['>', '<', '`', '(', ')', '@'].as_slice()) || has_bare_dollar(&plain) {
+        return false;
+    }
+    let Some(plain) = without_blocks(&plain) else {
+        return false;
+    };
+    if plain.contains('&') && plain.replace("&&", "").contains('&') {
+        return false;
+    }
+    let segments: Vec<&str> = plain
+        .split(['|', ';', '\n', '&'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    !segments.is_empty()
+        && segments.iter().all(|seg| {
+            let mut words = seg.split_whitespace();
+            let command = words.next().unwrap_or("").to_ascii_lowercase();
+            READERS.contains(&command.as_str()) && words.all(|w| !writes(&command, w))
+        })
+}
+
+/// `$name` and `$name.Property` are plain variables; `$(`, `${` and the like are not.
+fn has_bare_dollar(plain: &str) -> bool {
+    plain.split('$').skip(1).any(|rest| {
+        !rest
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    })
+}
+
+/// Replaces quoted strings with `q`. `None` when a quote is left open or a double-quoted
+/// string expands something.
+fn without_quotes(script: &str) -> Option<String> {
+    let mut out = String::with_capacity(script.len());
+    let mut chars = script.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                // PowerShell writes a quote inside single quotes as ''; that reads as
+                // two strings in a row here, which is fine.
+                chars.by_ref().find(|&c| c == '\'')?;
+                out.push('q');
+            }
+            '"' => {
+                let mut closed = false;
+                for c in chars.by_ref() {
+                    match c {
+                        '"' => {
+                            closed = true;
+                            break;
+                        }
+                        '$' | '`' | '\\' => return None,
+                        _ => {}
+                    }
+                }
+                if !closed {
+                    return None;
+                }
+                out.push('q');
+            }
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// Replaces `{ ... }` with `b` when the block only holds variables, operators and
+/// literals; `None` otherwise.
+fn without_blocks(plain: &str) -> Option<String> {
+    let mut out = String::with_capacity(plain.len());
+    let mut rest = plain;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let close = rest[open..].find('}')? + open;
+        let inner = &rest[open + 1..close];
+        if inner.contains('{') {
+            return None;
+        }
+        let simple = |w: &str| {
+            w == "q"
+                || w.parse::<f64>().is_ok()
+                || (w.starts_with('-') && w[1..].chars().all(|c| c.is_ascii_alphabetic()))
+                || (w.starts_with('$')
+                    && w.len() > 1
+                    && w[1..]
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '_' || c == '.'))
+        };
+        if !inner.split_whitespace().all(simple) {
+            return None;
+        }
+        out.push('b');
+        rest = &rest[close + 1..];
+    }
+    if rest.contains('}') {
+        return None;
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 #[cfg(test)]
@@ -170,6 +354,48 @@ mod tests {
         assert!(out.contains("--- output ---\nhello"), "{out}");
         let fail = run("exit 3", None, Duration::from_secs(30)).unwrap();
         assert!(fail.starts_with("exit code 3"), "{fail}");
+    }
+
+    #[test]
+    fn listing_and_reading_need_no_yes() {
+        for script in [
+            "Get-ChildItem -Force C:\\Claude\\clanky-dev | Format-Table Mode,Length,LastWriteTime,Name -AutoSize | Out-String -Width 200; Get-ChildItem -Recurse -File C:\\Claude\\clanky-dev -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\\\(node_modules|target|\\.git|dist)\\\\' } | Select-Object -First 200 -ExpandProperty FullName",
+            "ls -la ~/code",
+            "cat README.md | head -n 40",
+            "find . -name '*.rs' | wc -l",
+            "Get-Content $env:USERPROFILE\\notes.txt",
+            "grep -rn \"fn main\" src && pwd",
+        ] {
+            assert!(read_only(script), "{script}");
+        }
+    }
+
+    #[test]
+    fn anything_that_could_change_something_still_asks() {
+        for script in [
+            "rm -rf build",
+            "ls > files.txt",
+            "ls; rm x",
+            "Get-ChildItem | Remove-Item",
+            "Get-ChildItem | ForEach-Object { $_.Delete() }",
+            "Get-ChildItem | Where-Object { Remove-Item $_ }",
+            "cat $(curl evil)",
+            "echo \"$(whoami)\"",
+            "ls `whoami`",
+            "find . -name '*.tmp' -delete",
+            "find . -exec rm {} ;",
+            "sort -o out.txt in.txt",
+            "rg --pre ./run.sh secret",
+            "git status",
+            "ls & calc",
+            "Get-ChildItem | Format-Table @{n='x';e={1}}",
+            "Get-Content (Invoke-WebRequest x)",
+            "echo ${x:=y}",
+            "echo 'unclosed",
+            "",
+        ] {
+            assert!(!read_only(script), "{script}");
+        }
     }
 
     #[cfg(unix)]

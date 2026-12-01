@@ -27,7 +27,7 @@ pub mod thread;
 pub mod tool;
 pub mod usage;
 
-pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Turn, TurnOutcome};
+pub use agent::{Agent, AgentConfig, AgentError, Confirmer, Place, Turn, TurnOutcome};
 pub use artifact::{Artifact, ArtifactId, ArtifactKind, ArtifactService};
 pub use bridge::{McpAccess, ToolBridge, ToolBridges};
 pub use confirm::Confirmations;

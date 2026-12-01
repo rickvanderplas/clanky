@@ -9,6 +9,7 @@ type Handler = dyn Fn(&ToolContext, Value) -> Result<String, ToolError> + Send +
 pub struct FnTool {
     spec: ToolSpec,
     handler: Box<Handler>,
+    harmless: Option<fn(&Value) -> bool>,
 }
 
 impl FnTool {
@@ -27,7 +28,14 @@ impl FnTool {
                 effect,
             },
             handler: Box::new(handler),
+            harmless: None,
         }
+    }
+
+    /// Calls for which `check` is true only read, so they need no yes.
+    pub fn harmless_when(mut self, check: fn(&Value) -> bool) -> Self {
+        self.harmless = Some(check);
+        self
     }
 }
 
@@ -38,6 +46,10 @@ impl Tool for FnTool {
 
     fn call(&self, ctx: &ToolContext, input: Value) -> Result<String, ToolError> {
         (self.handler)(ctx, input)
+    }
+
+    fn harmless(&self, input: &Value) -> bool {
+        self.harmless.is_some_and(|check| check(input))
     }
 }
 

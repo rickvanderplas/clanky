@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, RwLock, Weak};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ThreadId(pub u64);
@@ -150,6 +150,13 @@ pub struct Decision {
     /// Why the recommended option; may be empty.
     pub reason: String,
     pub answer: Option<usize>,
+    /// Something waits on this answer mid-step (a yes for a tool call). Such a question
+    /// is dropped when Clanky restarts, since nothing waits for it any more.
+    #[serde(default)]
+    pub waiting: bool,
+    /// The exact thing asked about, such as a command; shown as code. May be empty.
+    #[serde(default)]
+    pub detail: String,
 }
 
 /// What answering a decision led to.
@@ -159,6 +166,8 @@ pub enum Answered {
     Thread(Thread),
     /// Clanky asked in the project chat: `text` goes there as the person's message.
     Project { project: ProjectId, text: String },
+    /// Something was waiting on the answer and carries on by itself.
+    Resumed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,6 +261,8 @@ type Listener = Arc<dyn Fn(&ThreadUpdate) + Send + Sync>;
 pub struct ThreadManager {
     me: Weak<ThreadManager>,
     state: Mutex<State>,
+    /// Woken when a decision someone waits on is answered.
+    answered: Condvar,
     runners: RwLock<HashMap<String, Arc<dyn ThreadRunner>>>,
     projects: Arc<ProjectService>,
     limits: Limits,
@@ -296,7 +307,11 @@ impl ThreadManager {
             st.saved_decisions = decisions.iter().map(|d| (d.id, d.clone())).collect();
             st.threads = threads;
             st.messages = messages;
-            st.decisions = decisions;
+            // Nothing waits for these any more.
+            st.decisions = decisions
+                .into_iter()
+                .filter(|d| !(d.waiting && d.answer.is_none()))
+                .collect();
         }
         manager.stop_all_working();
         manager
@@ -310,6 +325,7 @@ impl ThreadManager {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             state: Mutex::default(),
+            answered: Condvar::new(),
             runners: RwLock::default(),
             projects,
             limits,
@@ -546,6 +562,10 @@ impl ThreadManager {
             self.flush(&mut st);
             (d, label)
         };
+        if d.waiting {
+            self.answered.notify_all();
+            return Ok(Answered::Resumed);
+        }
         match d.thread {
             Some(id) => self
                 .message(who, id, &format!("The person chose: {label}."), true)
@@ -576,7 +596,121 @@ impl ThreadManager {
             options,
             recommended,
             reason,
+            false,
         )
+    }
+
+    /// Asks the person and waits for the answer, for something paused mid-step: a yes
+    /// for a tool call. With a thread, the card is the thread's and the thread shows
+    /// "needs you" meanwhile; without one, Clanky asks `person` in the project chat.
+    /// `None` when the thread was stopped or nobody answered within `patience`; the card
+    /// is then withdrawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ask_and_wait(
+        &self,
+        thread: Option<ThreadId>,
+        project: ProjectId,
+        person: &UserId,
+        question: &str,
+        detail: &str,
+        options: Vec<DecisionOption>,
+        recommended: usize,
+        patience: Duration,
+    ) -> Option<usize> {
+        let person = thread.is_none().then(|| person.clone());
+        let d = self
+            .add_decision(
+                thread,
+                project,
+                person,
+                question,
+                options,
+                recommended,
+                "",
+                true,
+            )
+            .ok()?;
+        if !detail.is_empty() {
+            let mut st = self.state.lock().unwrap();
+            if let Some(x) = st.decisions.iter_mut().find(|x| x.id == d.id) {
+                x.detail = detail.chars().take(4000).collect();
+            }
+            self.flush(&mut st);
+        }
+        if let Some(id) = thread {
+            self.set_waiting(id, true, &d.question);
+        }
+        let deadline = Instant::now() + patience;
+        let mut st = self.state.lock().unwrap();
+        let answer = loop {
+            if let Some(a) = st
+                .decisions
+                .iter()
+                .find(|x| x.id == d.id)
+                .and_then(|x| x.answer)
+            {
+                break Some(a);
+            }
+            let stopped = thread.is_some_and(|id| {
+                st.threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map_or(true, |t| t.state == ThreadState::Stopped)
+            });
+            let now = Instant::now();
+            if stopped || now >= deadline {
+                break None;
+            }
+            let wait = (deadline - now).min(Duration::from_millis(500));
+            st = self.answered.wait_timeout(st, wait).unwrap().0;
+        };
+        if answer.is_none() {
+            st.decisions.retain(|x| x.id != d.id);
+        }
+        self.flush(&mut st);
+        drop(st);
+        if let Some(id) = thread {
+            self.set_waiting(id, false, &d.question);
+        }
+        answer
+    }
+
+    /// A working thread shows "needs you" while it waits on a card, and works again after.
+    fn set_waiting(&self, id: ThreadId, waiting: bool, question: &str) {
+        let update = {
+            let mut st = self.state.lock().unwrap();
+            let (from, to) = if waiting {
+                (ThreadState::Working, ThreadState::Blocked)
+            } else {
+                (ThreadState::Blocked, ThreadState::Working)
+            };
+            let Some(t) = st
+                .threads
+                .iter_mut()
+                .find(|t| t.id == id && t.state == from)
+            else {
+                return;
+            };
+            t.state = to;
+            t.updated = now();
+            let update = waiting.then(|| ThreadUpdate {
+                thread: id,
+                project: t.project,
+                state: to,
+                text: format!("\"{}\" needs you: {}", t.title, first_line(question)),
+            });
+            if let Some(u) = &update {
+                st.unseen.push(u.clone());
+            }
+            self.flush(&mut st);
+            update
+        };
+        if let Some(u) = update {
+            let listener = self.listener.read().unwrap().clone();
+            if let Some(l) = listener {
+                l(&u);
+            }
+        }
     }
 
     /// Threads of a project, most recently changed first.
@@ -678,6 +812,7 @@ impl ThreadManager {
             options,
             recommended,
             reason,
+            false,
         )
     }
 
@@ -691,6 +826,7 @@ impl ThreadManager {
         options: Vec<DecisionOption>,
         recommended: usize,
         reason: &str,
+        waiting: bool,
     ) -> Result<Decision, ThreadError> {
         if question.trim().is_empty() || !(2..=4).contains(&options.len()) {
             return Err(ThreadError::Invalid(
@@ -711,6 +847,8 @@ impl ThreadManager {
             recommended,
             reason: reason.trim().to_string(),
             answer: None,
+            waiting,
+            detail: String::new(),
         };
         st.decisions.push(decision.clone());
         self.flush(&mut st);
@@ -1749,6 +1887,65 @@ mod tests {
         m.set_citable(project, None);
         assert!(m.forward(&p("o"), t.id, "").is_err());
         *hold.lock().unwrap() = false;
+    }
+
+    /// Waits mid-step for a yes, like a tool call that asks first.
+    struct AsksFirst(Weak<ThreadManager>);
+
+    impl ThreadRunner for AsksFirst {
+        fn run(&self, thread: &Thread, _: &str) -> Result<String, String> {
+            let m = self.0.upgrade().unwrap();
+            let option = |label: &str| DecisionOption {
+                label: label.into(),
+                consequence: String::new(),
+            };
+            let answer = m.ask_and_wait(
+                Some(thread.id),
+                thread.project,
+                &thread.started_by.user,
+                "Run a command?",
+                "ls -la",
+                vec![option("Allow"), option("Don't allow")],
+                0,
+                Duration::from_secs(5),
+            );
+            Ok(format!("answer: {answer:?}"))
+        }
+    }
+
+    #[test]
+    fn a_thread_waits_on_a_card_for_a_yes() {
+        let (m, project, _) = setup(Limits::default());
+        m.set_runner("clanky", Arc::new(AsksFirst(Arc::downgrade(&m))));
+        let owner = p("o");
+        let t = m
+            .spawn(&owner, project, "List files", "look around", Runner::Clanky)
+            .unwrap();
+        wait(&m, t.id, ThreadState::Blocked);
+        let d = m.open_decisions(&owner, project).pop().unwrap();
+        assert!(d.waiting);
+        assert_eq!((d.thread, d.detail.as_str()), (Some(t.id), "ls -la"));
+        assert!(m
+            .take_updates(project)
+            .iter()
+            .any(|u| u.state == ThreadState::Blocked));
+        // The answer goes to the waiting step, not to the thread as a new message.
+        assert_eq!(m.answer(&owner, d.id, 0), Ok(Answered::Resumed));
+        let done = wait(&m, t.id, ThreadState::Done);
+        assert_eq!(done.result.as_deref(), Some("answer: Some(0)"));
+
+        // Stopping the thread withdraws the card.
+        let t = m
+            .spawn(&owner, project, "List more", "look around", Runner::Clanky)
+            .unwrap();
+        wait(&m, t.id, ThreadState::Blocked);
+        m.stop(&owner, t.id).unwrap();
+        let start = Instant::now();
+        while !m.open_decisions(&owner, project).is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(5), "card stayed");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(m.get(t.id).unwrap().state, ThreadState::Stopped);
     }
 
     #[test]

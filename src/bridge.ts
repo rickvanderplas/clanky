@@ -573,6 +573,10 @@ export interface DecisionView {
   options: [string, string][];
   recommended: number;
   reason: string;
+  /** Clanky waits on this mid-step: a yes for something he wants to do. */
+  waiting: boolean;
+  /** The exact thing asked about, such as a command; may be empty. */
+  detail: string;
 }
 
 export interface ArtifactView {

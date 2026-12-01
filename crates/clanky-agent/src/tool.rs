@@ -72,6 +72,11 @@ pub trait Tool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
     /// Runs the tool. The returned text goes back to the model as data.
     fn call(&self, ctx: &ToolContext, input: Value) -> Result<String, ToolError>;
+    /// True when this call only reads, so it needs no yes even though the tool usually
+    /// asks first (e.g. a shell command that lists a folder).
+    fn harmless(&self, _input: &Value) -> bool {
+        false
+    }
 }
 
 pub fn valid_tool_name(name: &str) -> bool {

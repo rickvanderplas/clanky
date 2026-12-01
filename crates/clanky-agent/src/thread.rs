@@ -1071,13 +1071,23 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
                 "thread_spawn",
                 "Start a thread in the open project for work that takes several steps or can \
                  run in parallel. Answer small things yourself, and send follow-ups to the \
-                 thread that owns the work instead.",
+                 thread that owns the work instead. Work on the project's repository runs on \
+                 a coding agent in its own worktree: set runner to \"coding\".",
                 Effect::Write,
                 json!({
                     "type": "object",
                     "properties": {
                         "title": {"type": "string", "description": "The goal in the person's words"},
-                        "goal": {"type": "string", "description": "What the thread should do"}
+                        "goal": {"type": "string", "description": "What the thread should do"},
+                        "runner": {
+                            "type": "string",
+                            "enum": ["clanky", "coding"],
+                            "description": "Who does the work; clanky when left out"
+                        },
+                        "agent": {
+                            "type": "string",
+                            "description": "For coding: claude-code, codex or goose; the person's default when left out"
+                        }
                     },
                     "required": ["title", "goal"]
                 }),
@@ -1305,7 +1315,12 @@ impl Tool for ThreadTool {
                         project,
                         input["title"].as_str().ok_or("missing \"title\"")?,
                         input["goal"].as_str().ok_or("missing \"goal\"")?,
-                        Runner::Clanky,
+                        match input["runner"].as_str() {
+                            Some("coding") => Runner::Coding {
+                                backend: input["agent"].as_str().unwrap_or_default().to_string(),
+                            },
+                            _ => Runner::Clanky,
+                        },
                     )
                     .map_err(fail)?;
                 Ok(format!(

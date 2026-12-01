@@ -63,21 +63,71 @@ pub fn follow_spaces(win: &WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 pub fn follow_spaces(_win: &WebviewWindow) {}
 
+/// Event for the page: Clanky was shown, or is about to be hidden. The page plays his
+/// entrance or exit and, after an exit, calls `overlay_hidden` with the same generation.
+pub const VISIBILITY_EVENT: &str = "overlay:visibility";
+/// Hide anyway if the page has not finished his exit by then.
+const EXIT_TIMEOUT: Duration = Duration::from_millis(1500);
+
+#[derive(Clone, serde::Serialize)]
+struct Visibility {
+    visible: bool,
+    generation: u64,
+}
+
+/// Counts show and hide requests, so a late exit never hides Clanky after he came back.
+static VISIBILITY_GENERATION: AtomicU64 = AtomicU64::new(0);
+
 /// Shows or hides Clanky on the desktop. Hidden, he keeps running from the tray and his
-/// other windows.
+/// other windows. Showing is immediate and the page then plays his entrance; hiding waits
+/// for the page to play his exit (see [`finish_hide`]).
 pub fn set_visible(win: &WebviewWindow, visible: bool) {
-    let result = if visible { win.show() } else { win.hide() };
-    if let Err(e) = result {
-        eprintln!(
-            "[clanky] could not {} Clanky: {e}",
-            if visible { "show" } else { "hide" }
+    let generation = VISIBILITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    if !visible {
+        if !win.is_visible().unwrap_or(false) {
+            return hide(win);
+        }
+        let _ = win.emit(
+            VISIBILITY_EVENT,
+            Visibility {
+                visible,
+                generation,
+            },
         );
+        let win = win.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(EXIT_TIMEOUT);
+            finish_hide(&win, generation);
+        });
         return;
     }
-    if visible {
-        // Showing the window must not have changed which Spaces it joins, but check once.
-        let shown = win.clone();
-        let _ = win.run_on_main_thread(move || follow_spaces(&shown));
+    if let Err(e) = win.show() {
+        eprintln!("[clanky] could not show Clanky: {e}");
+        return;
+    }
+    let _ = win.emit(
+        VISIBILITY_EVENT,
+        Visibility {
+            visible,
+            generation,
+        },
+    );
+    // Showing the window must not have changed which Spaces it joins, but check once.
+    let shown = win.clone();
+    let _ = win.run_on_main_thread(move || follow_spaces(&shown));
+}
+
+/// Hides the window once Clanky's exit for `generation` is over, unless he was shown or
+/// hidden again since.
+pub fn finish_hide(win: &WebviewWindow, generation: u64) {
+    if VISIBILITY_GENERATION.load(Ordering::SeqCst) == generation {
+        hide(win);
+    }
+}
+
+fn hide(win: &WebviewWindow) {
+    if let Err(e) = win.hide() {
+        eprintln!("[clanky] could not hide Clanky: {e}");
     }
 }
 

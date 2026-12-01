@@ -377,6 +377,11 @@ export const api = {
   onOverlayHover: (cb: (over: boolean) => void): Promise<UnlistenFn> => listen<boolean>("overlay:hover", (e) => cb(e.payload)),
 
   /** Sets the overlay window's height; nothing on screen moves. */
+  /** Clanky is shown (`visible`) or about to be hidden; `generation` goes back to `overlayHidden`. */
+  onOverlayVisibility: (cb: (v: OverlayVisibility) => void): Promise<UnlistenFn> =>
+    listen<OverlayVisibility>("overlay:visibility", (e) => cb(e.payload)),
+  /** The exit animation for `generation` has finished: hide the window now. */
+  overlayHidden: (generation: number) => invoke<void>("overlay_hidden", { generation }),
   overlayFit: (height: number) => invoke<void>("overlay_fit", { height }),
   /** Runs an item of Clanky's tray menu: "talk", "say", "workspace", "terminal", "settings", "quit". */
   menuAction: (id: string) => invoke<void>("menu_action", { id }),
@@ -603,4 +608,9 @@ export interface ProjectChatLine {
 /** True for a name that only repeats "Clanky", which the title bar already shows. */
 export function isAppName(name: string): boolean {
   return name.trim().toLowerCase() === "clanky";
+}
+
+export interface OverlayVisibility {
+  visible: boolean;
+  generation: number;
 }

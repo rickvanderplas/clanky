@@ -172,6 +172,7 @@ pub fn run() {
             bridge::chat_resume,
             bridge::history_open,
             bridge::overlay_fit,
+            bridge::overlay_hidden,
             bridge::overlay_hit_regions,
             bridge::menu_action,
             bridge::clipboard_read,

@@ -66,6 +66,8 @@ input:focus-visible,
   width: calc(96px * var(--scale));
   height: calc(96px * var(--scale));
   border-radius: 8px;
+  /* Squash and stretch on his feet when he appears or leaves (appear.ts). */
+  transform-origin: 50% 100%;
   cursor: pointer;
   touch-action: none;
 }
@@ -74,6 +76,29 @@ input:focus-visible,
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* The steam he appears from and vanishes into, drawn at sprite pixel size. */
+.steam {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  image-rendering: pixelated;
+}
+
+/* While Clanky leaves, his bubble goes with him; it comes back when he does. */
+.bubble-slot {
+  transition: opacity 0.15s ease-out;
+}
+
+.stage.gone + .bubble-slot {
+  opacity: 0;
+}
+
+.stage.gone .badge {
+  display: none;
 }
 
 .badge {

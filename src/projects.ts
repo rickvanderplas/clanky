@@ -906,7 +906,11 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       line.author === "you"
         ? [{ label: "Edit and resend", disabled: !p.can_write, run: () => draft(line.text) }, copy]
         : line.author === "clanky"
-          ? [{ label: "Reply", disabled: !p.can_write, run: () => draft("") }, copy]
+          ? [
+              ...(thread ? [{ label: "Open thread", run: () => go({ kind: "thread", id: thread.id }) }] : []),
+              { label: "Reply", disabled: !p.can_write, run: () => draft("") },
+              copy,
+            ]
           : [...(thread ? [{ label: "Open thread", key: "Enter", run: () => go({ kind: "thread", id: thread.id }) }] : []), copy],
     );
     return node;
@@ -921,8 +925,18 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
 
   function chatLineNode(line: ProjectChatLine, p: ProjectView): HTMLElement {
     if (line.author === "you") return el("div", { class: "from-you" }, line.text);
-    if (line.author === "clanky") return renderMarkdown(line.text);
     const thread = p.threads.find((t) => t.id === line.thread);
+    if (line.author === "clanky") {
+      const text = renderMarkdown(line.text);
+      if (!thread) return text;
+      // Clanky spoke up about a thread on his own: link it under his words.
+      const link = el("a", { href: "#", class: "thread-chip" }, thread.title, stateTag(thread.state));
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        void go({ kind: "thread", id: thread.id });
+      });
+      return el("div", { class: "from-clanky" }, text, link);
+    }
     if (!thread) return el("p", { class: "update" }, line.text);
     const link = el("a", { href: "#" }, thread.title);
     link.addEventListener("click", (e) => {
@@ -978,7 +992,7 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
           "div",
           { class: "grow" },
           el("h1", {}, "Project chat"),
-          el("span", { class: "note" }, "Clanky runs the threads and only reports when something finishes, fails or needs you."),
+          el("span", { class: "note" }, "Clanky runs the threads and speaks up when one finishes, fails or needs you."),
         ),
       ),
       el("div", { class: "chat-scroll" }, el("div", { class: "chat-lines", role: "log" }, ...items)),

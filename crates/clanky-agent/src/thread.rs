@@ -223,6 +223,9 @@ struct State {
     inbox: HashMap<ThreadId, Vec<String>>,
     /// Updates the orchestrator has not seen yet, per project.
     unseen: Vec<ThreadUpdate>,
+    /// The person's message the orchestrator is answering, per project, so it can pass
+    /// it on to a thread word for word.
+    citable: HashMap<ProjectId, (UserId, String)>,
     /// What the store has, to save only what changed.
     saved_threads: HashMap<ThreadId, Thread>,
     saved_messages: usize,
@@ -424,6 +427,47 @@ impl ThreadManager {
         }
         self.schedule();
         self.get(id).ok_or(ThreadError::NotFound)
+    }
+
+    /// Remembers the person's message the orchestrator answers now in `project`; `None`
+    /// forgets it when the turn ends.
+    pub fn set_citable(&self, project: ProjectId, message: Option<(&Principal, &str)>) {
+        let mut st = self.state.lock().unwrap();
+        match message {
+            Some((who, text)) => {
+                st.citable
+                    .insert(project, (who.user.clone(), text.trim().to_string()));
+            }
+            None => {
+                st.citable.remove(&project);
+            }
+        }
+    }
+
+    /// Passes the person's current message to a thread word for word, as theirs, then the
+    /// orchestrator's note. Only the message the person actually wrote can be cited.
+    pub fn forward(
+        &self,
+        who: &Principal,
+        id: ThreadId,
+        note: &str,
+    ) -> Result<Thread, ThreadError> {
+        let thread = self.readable(who, id)?;
+        let quoted = {
+            let st = self.state.lock().unwrap();
+            st.citable
+                .get(&thread.project)
+                .filter(|(user, _)| *user == who.user)
+                .map(|(_, text)| text.clone())
+        }
+        .ok_or_else(|| {
+            ThreadError::Invalid("there is no message from the person to pass on".into())
+        })?;
+        self.message(who, id, &quoted, true)?;
+        if note.trim().is_empty() {
+            return self.get(id).ok_or(ThreadError::NotFound);
+        }
+        self.message(who, id, note, false)
     }
 
     /// Stops a thread. A step that is running finishes, but its result is ignored.
@@ -966,11 +1010,16 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
             Action::Message,
             spec(
                 "thread_message",
-                "Send a note to a thread; reopens it if it had ended.",
+                "Send a note to a thread; reopens it if it had ended. Set cite_person when \
+                 passing on what the person just asked, so the thread gets their own words.",
                 Effect::Write,
                 json!({
                     "type": "object",
-                    "properties": {"id": {"type": "integer"}, "text": {"type": "string"}},
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "text": {"type": "string", "description": "Your note; may be empty when citing"},
+                        "cite_person": {"type": "boolean"}
+                    },
                     "required": ["id", "text"]
                 }),
             ),
@@ -1154,14 +1203,14 @@ impl Tool for ThreadTool {
                 ))
             }
             Action::Message => {
-                let t = m
-                    .message(
-                        who,
-                        thread_arg(&input)?,
-                        input["text"].as_str().ok_or("missing \"text\"")?,
-                        false,
-                    )
-                    .map_err(fail)?;
+                let id = thread_arg(&input)?;
+                let text = input["text"].as_str().ok_or("missing \"text\"")?;
+                let t = if input["cite_person"].as_bool().unwrap_or(false) {
+                    m.forward(who, id, text)
+                } else {
+                    m.message(who, id, text, false)
+                }
+                .map_err(fail)?;
                 Ok(format!("Sent to thread {} ({}).", t.id, t.state.label()))
             }
             Action::List => {
@@ -1549,5 +1598,26 @@ mod tests {
         assert_eq!(t.steps.len(), 3);
         let (_, messages) = again.read(&owner, t.id).unwrap();
         assert!(messages.iter().all(|m| m.at > 0));
+    }
+
+    #[test]
+    fn the_orchestrator_cites_only_what_the_person_wrote() {
+        let (m, project, hold) = setup(Limits::default());
+        *hold.lock().unwrap() = true;
+        let t = m
+            .spawn(&p("o"), project, "Notes", "write notes", Runner::Clanky)
+            .unwrap();
+        // Nothing to cite outside a turn.
+        assert!(m.forward(&p("o"), t.id, "see above").is_err());
+        m.set_citable(project, Some((&p("o"), " Also add dates. ")));
+        m.forward(&p("o"), t.id, "From the project chat.").unwrap();
+        let (_, messages) = m.read(&p("o"), t.id).unwrap();
+        let last: Vec<_> = messages.iter().rev().take(2).collect();
+        assert_eq!(last[1].author, Author::Person(UserId::new("o")));
+        assert_eq!(last[1].text, "Also add dates.");
+        assert_eq!(last[0].author, Author::Orchestrator);
+        m.set_citable(project, None);
+        assert!(m.forward(&p("o"), t.id, "").is_err());
+        *hold.lock().unwrap() = false;
     }
 }

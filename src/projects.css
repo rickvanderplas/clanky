@@ -582,6 +582,31 @@ select.field {
   white-space: pre-wrap;
 }
 
+.from-clanky {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.thread-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.3);
+  color: var(--cream);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.thread-chip:hover {
+  border-color: var(--copper);
+  color: var(--cream);
+}
+
 .update {
   color: #d6c9bc;
 }

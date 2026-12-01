@@ -683,6 +683,20 @@ select.field {
   font-weight: 600;
 }
 
+.decision-detail {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(18, 14, 12, 0.5);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  color: var(--cream);
+  font: 13px/1.5 ui-monospace, "Cascadia Mono", Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .decision.done {
   padding: 12px 16px;
   gap: 4px;

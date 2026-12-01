@@ -132,6 +132,10 @@ pub struct DecisionView {
     options: Vec<(String, String)>,
     recommended: usize,
     reason: String,
+    /// Clanky waits on this mid-step: a yes for something he wants to do.
+    waiting: bool,
+    /// The exact thing asked about, such as a command; may be empty.
+    detail: String,
 }
 
 fn meta(p: &Project) -> String {
@@ -326,6 +330,8 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
                 .collect(),
             recommended: d.recommended,
             reason: d.reason,
+            waiting: d.waiting,
+            detail: d.detail,
         })
         .collect();
     let (working, queued, limit) = threads.load(id);

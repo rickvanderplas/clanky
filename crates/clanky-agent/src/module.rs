@@ -22,7 +22,7 @@
 use crate::agent::{Agent, AgentConfig, StatusSink, Turn, PERSONA};
 use crate::artifact::{self, ArtifactService, ArtifactStore, InMemoryArtifacts};
 use crate::bridge::ToolBridges;
-use crate::confirm::Confirmations;
+use crate::confirm::{CardConfirmer, Confirmations};
 use crate::connections::{ConnectionsService, Keychain, SecretStore};
 use crate::identity::{Directory, Principal, UserId};
 use crate::memory::{InMemoryStore, MemoryStore, RecallTool, RememberTool};
@@ -837,6 +837,8 @@ impl Module for AgentModule {
         // Tools that need a yes from the person ask through this; the shell installs the
         // prompt.
         let confirmations = Arc::new(Confirmations::new());
+        // Inside a project Clanky asks with a card in the thread or project chat.
+        confirmations.set_in_projects(Some(Arc::new(CardConfirmer::new(&threads))));
         // The `code` module installs its MCP server here, so Claude Code gets the tools.
         let bridges = Arc::new(ToolBridges::default());
         let bridge = bridges.clone();

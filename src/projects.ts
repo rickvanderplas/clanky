@@ -993,11 +993,13 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
       "div",
       { class: "options" },
       ...d.options.map(([label, consequence], i) => {
+        // A yes for an action has no recommendation: the person decides.
+        const rec = !d.waiting && i === d.recommended;
         const b = el(
           "button",
-          { type: "button", class: i === d.recommended ? "opt rec" : "opt" },
+          { type: "button", class: rec ? "opt rec" : "opt" },
           el("span", { class: "opt-text" }, el("span", { class: "opt-label" }, label), el("span", { class: "opt-why" }, consequence)),
-          i === d.recommended && el("span", { class: "opt-rec" }, "Recommended"),
+          rec && el("span", { class: "opt-rec" }, "Recommended"),
         );
         b.addEventListener("click", async () => {
           try {
@@ -1019,8 +1021,19 @@ export async function startProjects(hooks: ProjectHooks): Promise<ProjectViews> 
     return el(
       "section",
       { class: "decision msg-in", ariaLabel: d.question },
-      el("span", { class: "note" }, d.thread === null ? "Clanky asks" : `${d.thread_title} needs you`),
+      el(
+        "span",
+        { class: "note" },
+        d.waiting
+          ? d.thread === null
+            ? "Clanky asks first"
+            : `${d.thread_title} asks first`
+          : d.thread === null
+            ? "Clanky asks"
+            : `${d.thread_title} needs you`,
+      ),
       el("h2", {}, d.question),
+      d.detail && el("pre", { class: "decision-detail" }, d.detail),
       options,
       d.reason && el("span", { class: "note" }, `Why the recommendation: ${d.reason}`),
     );

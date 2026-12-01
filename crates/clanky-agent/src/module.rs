@@ -264,9 +264,19 @@ pub struct ProjectChatLine {
     /// "you", "clanky" or "update" (a thread report).
     pub author: &'static str,
     pub text: String,
-    /// The thread an update is about.
+    /// The thread an update, or Clanky's summary of one, is about.
     pub thread: Option<u64>,
 }
+
+/// What Clanky reads in place of a message when he speaks up on his own.
+const AUTO_TURN: &str = "[No message from the person: threads reported, see the context. \
+    Tell the person what matters in one or two short sentences: what finished, failed or \
+    needs them, and what they should do, if anything. Don't repeat what you said before. \
+    Fix what you can yourself, such as resuming a thread that failed for a passing reason.]";
+
+/// Turns Clanky may take on his own in a row before he waits for the person; keeps a
+/// thread and the orchestrator from nudging each other forever.
+const MAX_AUTO_TURNS: u32 = 3;
 
 /// The project chat in the projects window: the person talks to Clanky as orchestrator.
 pub struct ProjectChat {
@@ -274,6 +284,10 @@ pub struct ProjectChat {
     threads: Arc<ThreadManager>,
     lines: Mutex<HashMap<ProjectId, Vec<ProjectChatLine>>>,
     log: Option<Arc<dyn ThreadStore>>,
+    /// One turn at a time per project, the person's or Clanky's own.
+    turns: Mutex<HashMap<ProjectId, Arc<Mutex<()>>>>,
+    /// Turns Clanky took on his own since the person last wrote, per project.
+    streak: Mutex<HashMap<ProjectId, u32>>,
 }
 
 impl ProjectChat {
@@ -283,7 +297,39 @@ impl ProjectChat {
             threads,
             lines: Mutex::default(),
             log: None,
+            turns: Mutex::default(),
+            streak: Mutex::default(),
         }
+    }
+
+    fn turn_lock(&self, project: ProjectId) -> Arc<Mutex<()>> {
+        self.turns
+            .lock()
+            .unwrap()
+            .entry(project)
+            .or_default()
+            .clone()
+    }
+
+    /// The updates the orchestrator has not seen, as context for its next turn.
+    fn pending_updates(&self, project: ProjectId) -> Option<(String, Vec<u64>)> {
+        let updates = self.threads.take_updates(project);
+        if updates.is_empty() {
+            return None;
+        }
+        let lines: Vec<String> = updates
+            .iter()
+            .map(|u| format!("- thread {}: {}", u.thread, u.text))
+            .collect();
+        let mut threads: Vec<u64> = updates.iter().map(|u| u.thread.0).collect();
+        threads.dedup();
+        Some((
+            format!(
+                "Thread updates since the last message:\n{}",
+                lines.join("\n")
+            ),
+            threads,
+        ))
     }
 
     /// Keeps the chat lines in `log`, so they survive a restart and can sync.
@@ -338,7 +384,7 @@ impl ProjectChat {
         self.loaded(&mut lines, project).push(line);
     }
 
-    /// Records a thread update so the person sees it in the project chat.
+    /// Records a thread update as a plain line in the project chat.
     pub fn report(&self, update: &crate::thread::ThreadUpdate) {
         self.push(
             update.project,
@@ -348,6 +394,59 @@ impl ProjectChat {
                 thread: Some(update.thread.0),
             },
         );
+    }
+
+    /// A thread finished, failed or needs the person: Clanky reads the update and tells
+    /// the person what matters, in the background. Without a model, or after
+    /// [`MAX_AUTO_TURNS`] turns of his own in a row, the update shows as a plain line.
+    pub fn react(self: &Arc<Self>, update: &crate::thread::ThreadUpdate) {
+        let agent = self.agent.read().unwrap().clone();
+        let streak = {
+            let mut s = self.streak.lock().unwrap();
+            let n = s.entry(update.project).or_default();
+            *n += 1;
+            *n
+        };
+        let (Some(agent), true) = (agent, streak <= MAX_AUTO_TURNS) else {
+            // The update stays unseen, so the person's next turn still reads it.
+            self.report(update);
+            return;
+        };
+        let Some(thread) = self.threads.get(update.thread) else {
+            self.report(update);
+            return;
+        };
+        let (me, update) = (self.clone(), update.clone());
+        std::thread::spawn(move || {
+            let project = update.project;
+            let lock = me.turn_lock(project);
+            let _turn = lock.lock().unwrap();
+            // A turn that ran meanwhile may have read the update already.
+            let Some((context, threads)) = me.pending_updates(project) else {
+                return;
+            };
+            let conversation = format!("project-{project}");
+            let turn = Turn {
+                conversation_id: &conversation,
+                channel: "projects",
+                speaker: None,
+                text: AUTO_TURN,
+                project: Some(project),
+                thread: None,
+                context: Some(&context),
+            };
+            match agent.run_turn_as(&thread.started_by, turn, &mut |_| {}) {
+                Ok(o) if !o.text.trim().is_empty() => me.push(
+                    project,
+                    ProjectChatLine {
+                        author: "clanky",
+                        text: o.text,
+                        thread: (threads.len() == 1).then(|| threads[0]),
+                    },
+                ),
+                _ => me.report(&update),
+            }
+        });
     }
 
     /// Sends the person's message and returns Clanky's answer. Blocks for the whole turn.
@@ -362,6 +461,9 @@ impl ProjectChat {
         if text.is_empty() {
             return Err("the message is empty".into());
         }
+        let lock = self.turn_lock(project);
+        let _turn = lock.lock().unwrap();
+        self.streak.lock().unwrap().insert(project, 0);
         self.push(
             project,
             ProjectChatLine {
@@ -370,18 +472,7 @@ impl ProjectChat {
                 thread: None,
             },
         );
-        let lines: Vec<String> = self
-            .threads
-            .take_updates(project)
-            .into_iter()
-            .map(|u| format!("- thread {}: {}", u.thread, u.text))
-            .collect();
-        let updates = (!lines.is_empty()).then(|| {
-            format!(
-                "Thread updates since the last message:\n{}",
-                lines.join("\n")
-            )
-        });
+        let updates = self.pending_updates(project).map(|(context, _)| context);
         let conversation = format!("project-{project}");
         let turn = Turn {
             conversation_id: &conversation,
@@ -392,10 +483,14 @@ impl ProjectChat {
             thread: None,
             context: updates.as_deref(),
         };
+        // The thread tools may pass this message on word for word, as the person's.
+        self.threads.set_citable(project, Some((who, text)));
         let reply = agent
             .run_turn_as(who, turn, &mut |_| {})
             .map(|o| o.text)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string());
+        self.threads.set_citable(project, None);
+        let reply = reply?;
         self.push(
             project,
             ProjectChatLine {
@@ -735,7 +830,7 @@ impl Module for AgentModule {
             // Tell the person when a thread finishes, fails or needs them.
             let (chat, pc) = (chat.clone(), project_chat.clone());
             threads.on_update(move |u| {
-                pc.report(u);
+                pc.react(u);
                 chat.say(Reply::text(u.text.clone()));
             });
         }
@@ -995,5 +1090,101 @@ mod tests {
         // Seeding happens once; the agent keeps its own history after that.
         ask(&history);
         assert_eq!(provider.requests()[1].messages.len(), 5);
+    }
+
+    #[test]
+    fn clanky_sums_up_thread_reports_and_then_waits_for_the_person() {
+        use crate::memory::InMemoryStore;
+        use crate::project::{InMemoryProjects, ProjectService};
+        use crate::provider::{MockProvider, ModelResponse};
+        use crate::thread::{Limits, Runner, ThreadState};
+        use crate::tool::ToolRegistry;
+        use std::time::{Duration, Instant};
+
+        let directory = Arc::new(Directory::with_owner(
+            User {
+                id: UserId::new("owner"),
+                display_name: "Sam".into(),
+                role: Role::Owner,
+                local_only: false,
+                address: String::new(),
+                formality: Formality::Informal,
+            },
+            &["desktop"],
+        ));
+        let owner = directory.resolve("desktop", None);
+        let memory: Arc<dyn MemoryStore> = Arc::new(InMemoryStore::new());
+        let projects = Arc::new(ProjectService::new(
+            Arc::new(InMemoryProjects::new()),
+            memory.clone(),
+        ));
+        let project = projects.create(&owner, "Clanky").unwrap().id;
+        let threads = ThreadManager::new(projects.clone(), Limits::default());
+        struct Done;
+        impl ThreadRunner for Done {
+            fn run(&self, _: &Thread, _: &str) -> Result<String, String> {
+                Ok("All done.".into())
+            }
+        }
+        threads.set_runner("clanky", Arc::new(Done));
+        let provider = Arc::new(MockProvider::default());
+        let agent = Agent::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            directory,
+            memory,
+        )
+        .with_projects(projects);
+        let chat = Arc::new(ProjectChat::new(threads.clone()));
+        chat.set_agent(Some(Arc::new(agent)));
+        let pc = chat.clone();
+        threads.on_update(move |u| pc.react(u));
+
+        let wait_for = |n: usize| {
+            let start = Instant::now();
+            while chat.lines(project).len() < n {
+                assert!(start.elapsed() < Duration::from_secs(5), "no line came");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            chat.lines(project)
+        };
+        let run = |title: &str| {
+            threads
+                .spawn(&owner, project, title, "do it", Runner::Clanky)
+                .unwrap();
+        };
+
+        provider.push(Ok(ModelResponse {
+            text: "Notes is done; nothing needed from you.".into(),
+            ..ModelResponse::default()
+        }));
+        run("Notes");
+        let lines = wait_for(1);
+        assert_eq!(lines[0].author, "clanky");
+        assert!(lines[0].thread.is_some());
+        let asked = &provider.requests()[0];
+        assert!(format!("{asked:?}").contains("Thread updates since"));
+
+        // A failing model leaves the plain update.
+        run("Dates");
+        let lines = wait_for(2);
+        assert_eq!(lines[1].author, "update");
+
+        // After a few turns of his own he waits for the person.
+        for i in 0..3 {
+            provider.push(Ok(ModelResponse {
+                text: format!("Turn {i}."),
+                ..ModelResponse::default()
+            }));
+        }
+        run("One");
+        wait_for(3);
+        run("Two");
+        let lines = wait_for(4);
+        assert_eq!(lines[3].author, "update");
+        assert!(threads
+            .list(&owner, project)
+            .iter()
+            .all(|t| t.state == ThreadState::Done));
     }
 }

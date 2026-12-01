@@ -12,6 +12,7 @@
  */
 import "./fonts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Appearance } from "./appear";
 import { Avatar } from "./avatar";
 import { api, type Preferences } from "./bridge";
 import { Bubble } from "./chat";
@@ -43,6 +44,7 @@ async function boot() {
   avatar.element.setAttribute("role", "button");
   avatar.element.setAttribute("aria-label", "Clanky. Click to chat, drag to move, right-click or Shift+F10 for the menu.");
   stage.prepend(avatar.element);
+  const appearance = new Appearance(stage, avatar.element);
   const bubble = new Bubble(
     () => void close(),
     () => void open(),
@@ -282,10 +284,22 @@ async function boot() {
   });
   await api.onOverlayHover(onHover);
   await api.onPrefs(applyPrefs);
+  // Shown, the window is already up: he springs out of a puff of steam. Hidden, the
+  // window waits for him to vanish into one before it goes.
+  await api.onOverlayVisibility(async ({ visible, generation }) => {
+    if (visible) {
+      if (appearance.isGone) await appearance.play("in", reducedMotion());
+    } else if (await appearance.play("out", reducedMotion())) {
+      await api.overlayHidden(generation).catch(() => {});
+    }
+  });
   await api.onChatNudge(() => void nudge());
   await api.onChatOpen(() => void open());
 
-  applyPrefs(await api.prefs());
+  const startPrefs = await api.prefs();
+  // Starting hidden: be gone already, so the next show starts from the steam.
+  if (!startPrefs.show_on_desktop) appearance.hideNow();
+  applyPrefs(startPrefs);
   void avatar.show(await api.avatarView());
   void api.greet();
   const chat = await api.chatView();

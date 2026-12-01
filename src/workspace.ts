@@ -155,7 +155,8 @@ async function boot(): Promise<void> {
       b.tabIndex = on ? 0 : -1;
       b.disabled = !current;
     }
-    const needs = current?.threads.filter((t) => t.state === "blocked").length ?? 0;
+    // Threads that wait on the person, and questions Clanky asks in the chat himself.
+    const needs = (current?.threads.filter((t) => t.state === "blocked").length ?? 0) + (current?.decisions.filter((d) => d.thread === null).length ?? 0);
     const count = tabButtons.get("chat")!.querySelector<HTMLElement>(".count")!;
     count.hidden = needs === 0;
     count.textContent = String(needs);

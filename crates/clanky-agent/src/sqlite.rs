@@ -416,7 +416,8 @@ impl SqliteStore {
                 "SELECT t.project_id FROM thread_messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?1"
             }
             table::DECISIONS => {
-                "SELECT t.project_id FROM decisions d JOIN threads t ON t.id = d.thread_id WHERE d.id = ?1"
+                // Clanky's own questions belong to no thread.
+                "SELECT json_extract(data, '$.project') FROM decisions WHERE id = ?1"
             }
             table::CHAT_LINES => "SELECT project_id FROM chat_lines WHERE id = ?1",
             _ => return None,
@@ -1510,7 +1511,7 @@ impl ThreadStore for SqliteStore {
                  ON CONFLICT (id) DO UPDATE SET data = excluded.data",
                 params![
                     decision.id as i64,
-                    decision.thread.0 as i64,
+                    decision.thread.map_or(0, |t| t.0 as i64),
                     data.to_string()
                 ],
             )
@@ -1560,7 +1561,7 @@ impl ThreadStore for SqliteStore {
         self.delete_where(
             &db,
             table::DECISIONS,
-            "decisions WHERE thread_id IN (SELECT id FROM threads WHERE project_id = ?1)",
+            "decisions WHERE json_extract(data, '$.project') = ?1",
             &p,
         );
         self.delete_where(&db, table::THREADS, "threads WHERE project_id = ?1", &p);

@@ -4,7 +4,7 @@
 
 use crate::AppState;
 use clanky_agent::artifact::ArtifactKind;
-use clanky_agent::thread::{Author, Decision, Step, StepState, ThreadMessage};
+use clanky_agent::thread::{Answered, Author, Decision, Step, StepState, ThreadMessage};
 use clanky_agent::{
     ArtifactId, ArtifactService, Directory, Memory, MemoryStore, Origin, Principal, Project,
     ProjectChat, ProjectChatLine, ProjectId, ProjectRole, ProjectService, ProjectUpdate, Scope,
@@ -101,7 +101,8 @@ pub struct ProjectView {
 #[derive(Serialize)]
 pub struct DecisionView {
     id: u64,
-    thread: u64,
+    /// `None` when Clanky asks in the project chat himself.
+    thread: Option<u64>,
     thread_title: String,
     question: String,
     options: Vec<(String, String)>,
@@ -272,10 +273,10 @@ pub fn project_view(state: State<AppState>, id: u64) -> Result<ProjectView, Stri
         .into_iter()
         .map(|d: Decision| DecisionView {
             id: d.id,
-            thread: d.thread.0,
+            thread: d.thread.map(|t| t.0),
             thread_title: list
                 .iter()
-                .find(|t| t.id == d.thread)
+                .find(|t| Some(t.id) == d.thread)
                 .map(|t| t.title.clone())
                 .unwrap_or_default(),
             question: d.question,
@@ -765,14 +766,23 @@ pub fn thread_send(state: State<AppState>, id: u64, text: String) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
-/// The person's answer to a decision card.
+/// The person's answer to a decision card. An answer to Clanky's own question goes to
+/// the project chat as the person's message; his turn runs in the background.
 #[tauri::command]
 pub fn decision_answer(state: State<AppState>, id: u64, option: usize) -> Result<(), String> {
     let who = me(&state)?;
-    service::<ThreadManager>(&state)?
+    let answered = service::<ThreadManager>(&state)?
         .answer(&who, id, option)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Answered::Project { project, text } = answered {
+        let chat = service::<ProjectChat>(&state)?;
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(e) = chat.send(&who, project, &text) {
+                eprintln!("[clanky] the project chat could not take the answer: {e}");
+            }
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]

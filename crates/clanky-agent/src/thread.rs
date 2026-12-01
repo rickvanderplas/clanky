@@ -137,14 +137,28 @@ pub struct DecisionOption {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Decision {
     pub id: u64,
-    pub thread: ThreadId,
+    /// The thread that asks; `None` when Clanky asks in the project chat.
+    pub thread: Option<ThreadId>,
     pub project: ProjectId,
+    /// Who must answer a question from the project chat; a thread's question is for the
+    /// person the thread acts for.
+    #[serde(default)]
+    pub person: Option<UserId>,
     pub question: String,
     pub options: Vec<DecisionOption>,
     pub recommended: usize,
     /// Why the recommended option; may be empty.
     pub reason: String,
     pub answer: Option<usize>,
+}
+
+/// What answering a decision led to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answered {
+    /// The thread got the answer and continues.
+    Thread(Thread),
+    /// Clanky asked in the project chat: `text` goes there as the person's message.
+    Project { project: ProjectId, text: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,15 +500,16 @@ impl ThreadManager {
         self.get(id).ok_or(ThreadError::NotFound)
     }
 
-    /// Records the person's choice on a decision and lets the thread continue with it.
-    /// Only the person the thread acts for may answer.
+    /// Records the person's choice on a decision. A thread continues with it; an answer
+    /// to Clanky's own question comes back for the project chat. Only the person the
+    /// question is for may answer.
     pub fn answer(
         &self,
         who: &Principal,
         decision: u64,
         option: usize,
-    ) -> Result<Thread, ThreadError> {
-        let (thread_id, label) = {
+    ) -> Result<Answered, ThreadError> {
+        let (d, label) = {
             let mut st = self.state.lock().unwrap();
             let d = st
                 .decisions
@@ -502,13 +517,16 @@ impl ThreadManager {
                 .find(|d| d.id == decision)
                 .cloned()
                 .ok_or(ThreadError::NotFound)?;
-            let thread = st
-                .threads
-                .iter()
-                .find(|t| t.id == d.thread)
-                .cloned()
-                .ok_or(ThreadError::NotFound)?;
-            if thread.started_by.user != who.user || !who.is_verified() {
+            let person = match d.thread {
+                Some(id) => st
+                    .threads
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.started_by.user.clone())
+                    .ok_or(ThreadError::NotFound)?,
+                None => d.person.clone().ok_or(ThreadError::NotFound)?,
+            };
+            if person != who.user || !who.is_verified() {
                 return Err(ThreadError::NotAllowed);
             }
             if d.answer.is_some() {
@@ -525,9 +543,40 @@ impl ThreadManager {
             if let Some(d) = st.decisions.iter_mut().find(|d| d.id == decision) {
                 d.answer = Some(option);
             }
-            (d.thread, label)
+            self.flush(&mut st);
+            (d, label)
         };
-        self.message(who, thread_id, &format!("The person chose: {label}."), true)
+        match d.thread {
+            Some(id) => self
+                .message(who, id, &format!("The person chose: {label}."), true)
+                .map(Answered::Thread),
+            None => Ok(Answered::Project {
+                project: d.project,
+                text: format!("{} I chose: {label}.", d.question),
+            }),
+        }
+    }
+
+    /// Clanky asks the person in the project chat (`project_ask`). Needs write access.
+    pub fn ask_in_project(
+        &self,
+        who: &Principal,
+        project: ProjectId,
+        question: &str,
+        options: Vec<DecisionOption>,
+        recommended: usize,
+        reason: &str,
+    ) -> Result<Decision, ThreadError> {
+        self.require(who, project, ProjectRole::can_write)?;
+        self.add_decision(
+            None,
+            project,
+            Some(who.user.clone()),
+            question,
+            options,
+            recommended,
+            reason,
+        )
     }
 
     /// Threads of a project, most recently changed first.
@@ -612,6 +661,37 @@ impl ThreadManager {
         recommended: usize,
         reason: &str,
     ) -> Result<Decision, ThreadError> {
+        let project = self
+            .state
+            .lock()
+            .unwrap()
+            .threads
+            .iter()
+            .find(|t| t.id == thread)
+            .map(|t| t.project)
+            .ok_or(ThreadError::NotFound)?;
+        self.add_decision(
+            Some(thread),
+            project,
+            None,
+            question,
+            options,
+            recommended,
+            reason,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_decision(
+        &self,
+        thread: Option<ThreadId>,
+        project: ProjectId,
+        person: Option<UserId>,
+        question: &str,
+        options: Vec<DecisionOption>,
+        recommended: usize,
+        reason: &str,
+    ) -> Result<Decision, ThreadError> {
         if question.trim().is_empty() || !(2..=4).contains(&options.len()) {
             return Err(ThreadError::Invalid(
                 "a decision has a question and 2 to 4 options".into(),
@@ -621,16 +701,11 @@ impl ThreadManager {
             return Err(ThreadError::Invalid("recommended is not an option".into()));
         }
         let mut st = self.state.lock().unwrap();
-        let project = st
-            .threads
-            .iter()
-            .find(|t| t.id == thread)
-            .map(|t| t.project)
-            .ok_or(ThreadError::NotFound)?;
         let decision = Decision {
             id: crate::sync::new_id(),
             thread,
             project,
+            person,
             question: question.trim().to_string(),
             options,
             recommended,
@@ -864,7 +939,7 @@ impl ThreadManager {
             let waiting = st
                 .decisions
                 .iter()
-                .find(|d| d.thread == id && d.answer.is_none())
+                .find(|d| d.thread == Some(id) && d.answer.is_none())
                 .map(|d| d.question.clone());
             let has_input = st.inbox.get(&id).is_some_and(|i| !i.is_empty());
             let Some(t) = st.threads.iter_mut().find(|t| t.id == id) else {
@@ -964,6 +1039,7 @@ enum Action {
     Ask,
     Progress,
     Rename,
+    ProjectAsk,
 }
 
 /// One of the thread tools; see [`tools`].
@@ -982,6 +1058,7 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
         "properties": {"id": {"type": "integer"}},
         "required": ["id"]
     });
+    let ask_schema = ask_schema();
     let t = |action, spec| ThreadTool {
         threads: threads.clone(),
         action,
@@ -1053,26 +1130,19 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
                 "Inside a thread: ask the person to decide. One question, 2 to 4 options, \
                  one recommended. Keep working on the recommended option if it can be undone.",
                 Effect::Read,
-                json!({
-                    "type": "object",
-                    "properties": {
-                        "question": {"type": "string"},
-                        "options": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "label": {"type": "string"},
-                                    "consequence": {"type": "string"}
-                                },
-                                "required": ["label", "consequence"]
-                            }
-                        },
-                        "recommended": {"type": "integer"},
-                        "reason": {"type": "string", "description": "Why you recommend it"}
-                    },
-                    "required": ["question", "options", "recommended"]
-                }),
+                ask_schema.clone(),
+            ),
+        ),
+        t(
+            Action::ProjectAsk,
+            spec(
+                "project_ask",
+                "In the project chat: put a decision card in front of the person when a choice \
+                 changes their goal or can't be undone. One question, 2 to 4 options, one \
+                 recommended. Their choice arrives as their next message. Don't repeat the \
+                 question in your reply.",
+                Effect::Read,
+                ask_schema,
             ),
         ),
         t(
@@ -1117,6 +1187,29 @@ pub fn tools(threads: Arc<ThreadManager>) -> Vec<ThreadTool> {
             ),
         ),
     ]
+}
+
+fn ask_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "question": {"type": "string"},
+            "options": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "label": {"type": "string"},
+                        "consequence": {"type": "string"}
+                    },
+                    "required": ["label", "consequence"]
+                }
+            },
+            "recommended": {"type": "integer"},
+            "reason": {"type": "string", "description": "Why you recommend it"}
+        },
+        "required": ["question", "options", "recommended"]
+    })
 }
 
 impl Tool for ThreadTool {
@@ -1177,6 +1270,26 @@ impl Tool for ThreadTool {
         }
         if ctx.thread.is_some() {
             return Err("threads cannot manage other threads".into());
+        }
+        if let Action::ProjectAsk = self.action {
+            let project = ctx.project.ok_or("project_ask needs an open project")?;
+            let options: Vec<DecisionOption> =
+                serde_json::from_value(input["options"].clone()).map_err(|e| e.to_string())?;
+            self.threads
+                .ask_in_project(
+                    ctx.principal,
+                    project.id,
+                    input["question"].as_str().unwrap_or_default(),
+                    options,
+                    input["recommended"].as_u64().unwrap_or(0) as usize,
+                    input["reason"].as_str().unwrap_or_default(),
+                )
+                .map_err(fail)?;
+            return Ok(
+                "The card is in front of the person. Their choice arrives as their \
+                       next message."
+                    .into(),
+            );
         }
         let project = ctx
             .project
@@ -1252,7 +1365,9 @@ impl Tool for ThreadTool {
                 let t = m.stop(who, thread_arg(&input)?).map_err(fail)?;
                 Ok(format!("Thread {} stopped.", t.id))
             }
-            Action::Ask | Action::Progress | Action::Rename => unreachable!(),
+            Action::Ask | Action::Progress | Action::Rename | Action::ProjectAsk => {
+                unreachable!()
+            }
         }
     }
 }
@@ -1619,5 +1734,64 @@ mod tests {
         m.set_citable(project, None);
         assert!(m.forward(&p("o"), t.id, "").is_err());
         *hold.lock().unwrap() = false;
+    }
+
+    #[test]
+    fn clanky_asks_in_the_project_chat() {
+        let db = Arc::new(crate::sqlite::SqliteStore::in_memory().unwrap());
+        let projects = Arc::new(ProjectService::new(db.clone(), db.clone()));
+        let project = projects.create(&p("o"), "Clanky").unwrap();
+        let m = ThreadManager::with_store(projects.clone(), Limits::default(), db.clone());
+        let owner = p("o");
+        let chat = ToolContext {
+            principal: &owner,
+            conversation_id: "project",
+            project: Some(&project),
+            thread: None,
+        };
+        tool(&m, "project_ask")
+            .call(
+                &chat,
+                json!({
+                    "question": "Watch pull requests?",
+                    "options": [
+                        {"label": "Yes", "consequence": "A thread watches them."},
+                        {"label": "No", "consequence": "Nothing changes."}
+                    ],
+                    "recommended": 0
+                }),
+            )
+            .unwrap();
+        let d = m.open_decisions(&owner, project.id).pop().unwrap();
+        assert_eq!(d.thread, None);
+        // It survives a restart, and only the person it is for answers it.
+        let m = ThreadManager::with_store(projects.clone(), Limits::default(), db.clone());
+        assert_eq!(m.open_decisions(&owner, project.id).len(), 1);
+        assert_eq!(
+            m.answer(&p("someone"), d.id, 0),
+            Err(ThreadError::NotAllowed)
+        );
+        assert_eq!(
+            m.answer(&owner, d.id, 1).unwrap(),
+            Answered::Project {
+                project: project.id,
+                text: "Watch pull requests? I chose: No.".into()
+            }
+        );
+        assert!(m.open_decisions(&owner, project.id).is_empty());
+        // Threads can't use it, and it goes with the project.
+        let inside = ToolContext {
+            thread: Some(ThreadId(9)),
+            ..chat
+        };
+        assert!(tool(&m, "project_ask")
+            .call(
+                &inside,
+                json!({"question": "?", "options": [], "recommended": 0})
+            )
+            .is_err());
+        projects.delete(&owner, project.id).unwrap();
+        m.remove_project(project.id);
+        assert!(db.load_threads().2.is_empty());
     }
 }

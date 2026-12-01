@@ -213,6 +213,12 @@ pub fn overlay_fit(window: tauri::WebviewWindow, height: f64) -> Result<(), Stri
     crate::overlay::fit(&window, height).map_err(|e| e.to_string())
 }
 
+/// Clanky's exit animation is over; hides the overlay unless he was shown again since.
+#[tauri::command]
+pub fn overlay_hidden(window: tauri::WebviewWindow, generation: u64) {
+    crate::overlay::finish_hide(&window, generation);
+}
+
 /// The parts of the overlay that take clicks; elsewhere clicks go to the desktop.
 #[tauri::command]
 pub fn overlay_hit_regions(regions: Vec<crate::overlay::Rect>) {
